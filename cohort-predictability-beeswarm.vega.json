@@ -1,15 +1,15 @@
 {
   "$schema": "https://vega.github.io/schema/vega/v5.json",
-  "description": "Sanction-year cohort predictability beeswarm. Deterministic bin-and-stack layout (no force simulation) for bit-identical report rendering. Supports two metric modes driven by an upstream Power BI field parameter.",
+  "description": "Sanction-year cohort predictability beeswarm. Deterministic bin-and-stack layout (no force simulation) for bit-identical report rendering. Supports two metric modes driven by a disconnected Metric Selector slicer plus MetricName/MetricValue measures (do not use a Power BI field parameter \u2014 it renames MetricValue and breaks the spec).",
   "usermeta": {
     "setup": {
       "requiredFields": {
-        "ProjectId": "Text. Stable unique key. Load-bearing: drives deterministic tie-breaking. Must never be blank.",
+        "ProjectId": "Text. MANDATORY unique key. Blank IDs are excluded. Duplicate IDs are also excluded (all rows sharing a duplicated ProjectId) and counted in the footer diagnostic \u2014 duplicates break cross-filter identity, tie-breaking, and tooltips.",
         "ProjectName": "Text. Tooltip / drill-through label only.",
         "SanctionYear": "Integer. X axis position. Use the FID/authorisation year, not fiscal reporting year.",
-        "SanctionedCost": "Number, absolute currency. Drives the four size classes. Not the EAC.",
-        "MetricValue": "Number as a DECIMAL RATIO, not a percent (0.15 = +15%). Driven by the field parameter.",
-        "MetricName": "Text. Must be exactly 'Outcome Deviation' or 'Forecast Drift'. Comes from the field parameter's name column. This single field flips scale, palette, and reference geometry.",
+        "SanctionedCost": "Number, absolute currency. Drives the four size classes. Not the EAC. Must be present and > 0; rows with missing/non-positive cost are EXCLUDED from the swarm (not silently sized as < $10M) and counted in the footer diagnostic.",
+        "MetricValue": "Number as a DECIMAL RATIO, not a percent (0.15 = +15%). Bind the MetricValue measure switched by the Metric Selector. Also accept raw OutcomeDeviation / ForecastDrift columns as a fallback when measures are not used.",
+        "MetricName": "Text. Must be exactly 'Outcome Deviation' or 'Forecast Drift'. Bind the MetricName measure from the disconnected Metric Selector (see sample workbook ReadMe). This single field flips scale, palette, and reference geometry. Do not use a field parameter \u2014 Power BI renames the value field and the spec cannot find MetricValue.",
         "PctComplete": "Number 0-1. Cohort maturity gate. If unavailable the maturity band silently disables - see note below."
       },
       "metricDefinitions": {
@@ -18,29 +18,29 @@
       },
       "denebSettings": {
         "viewport": "Set to a FIXED pixel size matching the report tile. Responsive/auto viewport reflows on export and breaks bit-identical rendering.",
-        "crossFilter": "Enable cross-filtering, then wire the voronoiHit mark using the same selection pattern as your FTE location bubble map. Deneb's selection contract is version-sensitive - reuse a spec you already know works rather than trusting this file's stub.",
+        "crossFilter": "Enable 'Expose cross-filtering values for dataset rows', set management mode to Advanced. pbiCrossFilterApply fires on hitLayer / focusLabel / focusAnchor / focusLeader. pbiCrossFilterClear fires only when mouseup hits no mark (blank canvas) \u2014 not when clicking median lines, legends, quarantine labels, or other chrome. Voronoi extent is plotWidth\u00d7height.",
         "font": "Segoe UI only. Any font not resident in the tenant will substitute during PDF/PPT export and shift every label position."
       },
       "determinismNotes": [
         "No force transform and no random() anywhere. Layout is a pure function of the data.",
-        "The collect sort on [SanctionYear, ProjectId] is mandatory. Deneb gives no row-order guarantee from Power BI, and window row_number over unsorted input is non-reproducible.",
-        "yMin/yMax are PINNED, not data-derived. Two consequences: (a) month-over-month screenshots stay comparable, (b) it is what makes scale('y', ...) safe to call inside a data transform without creating a dataflow cycle. If you switch the y domain to data-driven, the binning breaks. Do not.",
-        "Within-bin ordering is [SanctionedCost desc, ProjectId asc], so the largest project always occupies the column centre and a given project always lands in the same slot."
+        "ProjectId is mandatory and must be unique among rows that otherwise qualify (valid metric, year, cost). Blank or duplicated ProjectId rows are excluded from the swarm before sort/rank so layout cannot depend on Power BI arrival order or ambiguous identity.",
+        "yMin/yMax are PINNED, not data-derived. Two consequences: (a) month-over-month screenshots stay comparable, (b) it is what makes scale('y', ...) safe to call inside a data transform without creating a dataflow cycle.",
+        "Within-bin ordering is [SanctionedCost desc, ProjectId asc]. Stack offsets are uniformly scaled to fit bandHalf when crowded, so points never clamp onto the identical \u00b1bandHalf x."
       ],
       "tuning": {
         "dotBinPx": "Vertical bin height in pixels. Larger bins hold more projects each, so stacks get wider. Now mode-dependent (9 signed / 5 drift) because drift is far more concentrated than deviation - measured, not guessed: at 600x360 a flat 9 left 38 drift projects clamped against the column edge, and 5 cuts that to 5.",
-        "dotSpacingPx": "Horizontal slot pitch. Below ~18 the largest bubbles overlap; 7 is a deliberate trade of some overlap for column width. Raise it if your $1B+ population is dense.",
+        "dotSpacingPx": "Horizontal slot pitch before crowd compression. Default 12. When a bin's stack would exceed bandHalf, all offsets in that bin are scaled by bandHalf/maxAbs so each project keeps a distinct x. isCrowded still marks the year so the '+N compressed' footnote fires.",
         "maturityThreshold": "Cohort median PctComplete below which the year is quarantined as not-yet-comparable. 0.7 is defensible; justify whatever you pick in the report footnote.",
-        "printMode": "false = interactive page: full-contrast swarm, hover and cross-filter. true = report page: non-focus dots drop to 20% opacity and become a density wash, so the IQR band, median line and labelled focus projects carry the message. Tooltips are worthless in a PDF - print mode exists because of that.",
-        "focusCount": "How many projects get direct labels. Ranked by exposure = |MetricValue| x SanctionedCost, NOT by variance alone, otherwise small projects with wild percentages consume every label slot. 8 fits a standard tile; above ~12 the gutter crowds.",
-        "labelGutter": "Reserved right-hand pixel width for labels. The x scale range and bandHalf both subtract this, so columns compress when you widen it. Set to 0 to reclaim the full canvas if you drop the focus layer.",
+        "printMode": "false = interactive page: full-contrast swarm, hover tooltips and Advanced cross-filter via the voronoi hit layer. true = report page: non-focus dots drop to 20% opacity and become a density wash, so the median line and labelled focus projects carry the message. Tooltips are worthless in a PDF \u2014 print mode exists because of that.",
+        "focusCount": "Cap on labelled projects, ranked by exposure = |MetricValue| \u00d7 SanctionedCost. focusCountEff is the effective cap: min(focusCount, width tier, floor(plotHeight / labelLineHeight)). Height awareness stops short tiles from packing more labels than (height - plotTop) can hold at labelLineHeight. Labels pack near the focus bubbles' y-range with that minimum gap.",
+        "labelGutter": "Right-hand label gutter is responsive: clamp(round(width * 0.22), 72, 160). Truncation length follows gutter width. At very narrow tiles focusCountEff also drops so the gutter is not asked to hold eight labels.",
         "colourByMagnitude": "Signed mode only. false = diverging: underruns read teal/favourable. true = colour on abs(deviation) so a 20% underrun reads as adverse as a 20% overrun, with position alone carrying the sign. Choose deliberately - if the chart's thesis is predictability rather than performance, true is the defensible option, but it will get challenged in review.",
         "autoDomain": "false = pinned domain, comparable across refreshes, required for report pages. true = axis follows the filtered data extent with 8% headroom. Safe from the dataflow cycle because the extent is computed from 'raw', which sits upstream of the y scale, rather than from 'points', which sits downstream of it."
       },
       "domainCalibration": "yMin/yMax were re-pinned against the sample fixture, not guessed. Original defaults (-0.40 to +1.50 signed, 0 to 0.60 drift) put 95% of the data in the bottom third of the axis for deviation and the bottom fifth for drift, and clipped 3% of underruns. Re-derive from your own data the same way: set the bound just past P99 and let the genuine extremes render as off-scale triangles rather than widening the axis to accommodate six projects. A domain three times too wide flattens the whole distribution into a band.",
-      "labelPlacement": "Focus labels stack in a reserved gutter, sorted by y position, evenly distributed over the plot height. No overlap is possible by construction, so no vega-label repel transform and no placement search - which is what keeps it deterministic. Leader lines connect each label to its bubble.",
+      "labelPlacement": "Focus labels sort by bubble y, then pack into a band around that y-range with a minimum line-height gap, clamped into the plot. Deterministic, no vega-label search. Leader lines, anchors and text are cross-filter targets (Advanced mode) so clicking a label selects the project instead of clearing.",
       "comprehension": {
-        "legends": "Two legends, both bottom-left so they cannot collide with the label gutter. Colour is the primary semantic encoding and now has its own legend with plain-language labels driven by a signal, so it re-labels itself when the metric mode flips. The earlier version shipped with no colour legend at all, which made the chart unreadable to anyone who had not been walked through it.",
+        "legends": "Two legends in the top strip. Colour legend item widths use a 5.9px/char estimate (padded for Segoe UI / tenant font substitution) and uniformly compress if the row would overrun plotWidth. The median key hides when there is no room after the colour row.",
         "axisTitle": "'EAC vs sanctioned (log ratio, shown as %)' is precise but reads as jargon to a steering audience. Consider 'Cost outcome vs sanctioned estimate' on the chart and moving the log-ratio caveat to a report footnote.",
         "zoom": "There is no wheel zoom, deliberately - wheel events inside a Power BI visual fight the report canvas scroll. Use autoDomain instead: false for report pages so the axis is pinned and month-to-month screenshots stay comparable, true on an exploration page so the axis follows whatever the report filters have selected. Filtering plus autoDomain IS the zoom. It bookmarks, exports cleanly and works on mobile, none of which is true of a wheel handler."
       },
@@ -48,11 +48,16 @@
         "topStrip": "plotTop reserves a band above the plot for the colour and size legends, and the y scale range starts there. Borrowed from the v3 revision - it is a better pattern than Vega's own legend orient, because 'bottom-left' and 'top-right' place legends INSIDE the data rectangle, which is what put the swatches on top of the 2022 and 2024 columns.",
         "scaleChoice": "y stays symlog, deliberately. Measured against a linear y on identical data at 1520x430: symlog puts the middle 50% of projects across 169px (39% of plot height), linear compresses the same projects into 66px (15%). Linear also tripled the busiest bin, from 12 to 23. The tail is what needs compressing here, not the body.",
         "removed": "The IQR ribbon is now off by default (showIqrBand). With the swarm already showing the distribution directly it was a third overlapping grey band competing with the tolerance zone and the quarantine tint, and nothing on the chart explained it. The x-axis title is gone - it duplicated the Power BI visual title and the year labels need no explanation.",
-        "chromeRows": "Two rows in the reserved strip. Row 1: colour legend then the median-line key. Row 2: size legend (titleOrient left so it occupies one row instead of stacking title above symbols, which is what pushed the size swatches to within 8px of the plot) and the off-scale footnote. plotTop 56 leaves ~13px clearance above the top gridline. Row positions derive from plotTop via row1Y/row2Y, so changing plotTop moves the whole strip coherently."
+        "chromeRows": "Two rows in the reserved strip. Row 1: colour legend then the median-line key. Row 2: size legend (titleOrient left so it occupies one row instead of stacking title above symbols) and the off-scale footnote. plotTop 64 leaves clearance above the top gridline. Row positions derive from plotTop via row1Y/row2Y, so changing plotTop moves the whole strip coherently. Bottom padding is 52px so n= / clamped / missing-key footers below the axis are not clipped."
       }
     }
   },
-  "padding": 5,
+  "padding": {
+    "left": 5,
+    "right": 5,
+    "top": 5,
+    "bottom": 52
+  },
   "signals": [
     {
       "name": "themeInk",
@@ -115,8 +120,20 @@
       "value": 8
     },
     {
+      "name": "focusCountEff",
+      "update": "min(focusCount, width < 380 ? 4 : width < 520 ? 6 : focusCount, max(1, floor((height - plotTop - 2 * labelTopPad) / labelLineHeight)))"
+    },
+    {
       "name": "labelGutter",
-      "value": 128
+      "update": "clamp(round(width * 0.22), 72, 160)"
+    },
+    {
+      "name": "labelChars",
+      "update": "clamp(floor((labelGutter - 28) / 5.6), 8, 22)"
+    },
+    {
+      "name": "labelFontSize",
+      "update": "clamp(round(8.5 + (labelGutter - 72) / 88 * 1.5), 8, 10)"
     },
     {
       "name": "plotWidth",
@@ -137,6 +154,14 @@
     {
       "name": "colourLegendEnd",
       "update": "length(data('legendItems')) ? peek(data('legendItems')).lx + peek(data('legendItems')).w - 22 : 96"
+    },
+    {
+      "name": "legendCharPx",
+      "value": 5.9
+    },
+    {
+      "name": "medianLegendVisible",
+      "update": "colourLegendEnd + 160 < plotWidth"
     },
     {
       "name": "showIqrBand",
@@ -176,11 +201,23 @@
     },
     {
       "name": "fieldReport",
-      "update": "probe == null ? ['Nothing is bound to this visual.', '', 'Drag these into the Values well in the Visualizations pane:', 'ProjectId, ProjectName, SanctionYear, SanctionedCost,', 'PctComplete, and OutcomeDeviation (or ForecastDrift).', '', 'Set every numeric field to \"Don\\'t summarize\" — otherwise', 'Power BI renames it \"Sum of ...\" and the spec cannot find it.'] : ['Fields arrived, but no row survived filtering.', '', 'ProjectId          ' + (isValid(probe.ProjectId) ? 'received' : 'missing'), 'ProjectName        ' + (isValid(probe.ProjectName) ? 'received' : 'missing'), 'SanctionYear       ' + (isValid(probe.SanctionYear) ? 'received' : 'MISSING - required'), 'SanctionedCost     ' + (isValid(probe.SanctionedCost) ? 'received' : 'missing'), 'PctComplete        ' + (isValid(probe.PctComplete) ? 'received' : 'missing'), 'MetricValue        ' + (isValid(probe.MetricValue) ? 'received' : 'not bound'), 'OutcomeDeviation   ' + (isValid(probe.OutcomeDeviation) ? 'received' : 'not bound'), 'ForecastDrift      ' + (isValid(probe.ForecastDrift) ? 'received' : 'not bound'), '', 'One of MetricValue / OutcomeDeviation / ForecastDrift is required.', 'A field showing \"missing\" that you did bind means Power BI', 'renamed it — check for a \"Sum of ...\" prefix in the Values well.']"
+      "update": "probe == null ? ['Nothing is bound to this visual.', '', 'Drag these into the Values well in the Visualizations pane:', 'ProjectId, ProjectName, SanctionYear, SanctionedCost,', 'PctComplete, and OutcomeDeviation (or ForecastDrift).', '', 'Set every numeric field to \"Don\\'t summarize\" \u2014 otherwise', 'Power BI renames it \"Sum of ...\" and the spec cannot find it.'] : ['Fields arrived, but no row survived filtering.', '', 'ProjectId          ' + (isValid(probe.ProjectId) ? 'received' : 'missing'), 'ProjectName        ' + (isValid(probe.ProjectName) ? 'received' : 'missing'), 'SanctionYear       ' + (isValid(probe.SanctionYear) ? 'received' : 'MISSING - required'), 'SanctionedCost     ' + (isValid(probe.SanctionedCost) ? 'received' : 'missing'), 'PctComplete        ' + (isValid(probe.PctComplete) ? 'received' : 'missing'), 'MetricValue        ' + (isValid(probe.MetricValue) ? 'received' : 'not bound'), 'OutcomeDeviation   ' + (isValid(probe.OutcomeDeviation) ? 'received' : 'not bound'), 'ForecastDrift      ' + (isValid(probe.ForecastDrift) ? 'received' : 'not bound'), '', 'One of MetricValue / OutcomeDeviation / ForecastDrift is required.', 'A field showing \"missing\" that you did bind means Power BI', 'renamed it \u2014 check for a \"Sum of ...\" prefix in the Values well.']"
+    },
+    {
+      "name": "missingIdCount",
+      "update": "length(data('keyAudit')) ? data('keyAudit')[0].nMissingId : 0"
+    },
+    {
+      "name": "missingCostCount",
+      "update": "length(data('keyAudit')) ? data('keyAudit')[0].nMissingCost : 0"
+    },
+    {
+      "name": "duplicateIdCount",
+      "update": "length(data('keyAudit')) ? data('keyAudit')[0].nDuplicateId : 0"
     },
     {
       "name": "hasProjectId",
-      "update": "rowCount == 0 ? true : isValid(data('raw')[0].ProjectId)"
+      "update": "missingIdCount == 0 && duplicateIdCount == 0"
     },
     {
       "name": "autoDomain",
@@ -228,7 +265,7 @@
     },
     {
       "name": "dotSpacingPx",
-      "value": 7
+      "value": 12
     },
     {
       "name": "bandHalf",
@@ -237,11 +274,166 @@
     {
       "name": "yAxisTitle",
       "update": "isSigned ? 'EAC vs sanctioned (log ratio, shown as %)' : 'Mean absolute forecast revision, % of sanctioned'"
+    },
+    {
+      "name": "valueFormat",
+      "update": "isSigned ? '+.0%' : '.0%'"
+    },
+    {
+      "name": "valueFormatFine",
+      "update": "isSigned ? '+.1%' : '.1%'"
+    },
+    {
+      "name": "pbiCrossFilterSelection",
+      "value": [],
+      "on": [
+        {
+          "events": {
+            "source": "scope",
+            "type": "mouseup",
+            "markname": "hitLayer"
+          },
+          "update": "isValid(datum.ProjectId) ? pbiCrossFilterApply(event, \"datum['ProjectId'] == _{ProjectId}_\") : pbiCrossFilterApply(event)"
+        },
+        {
+          "events": {
+            "source": "scope",
+            "type": "mouseup",
+            "markname": "focusLabel"
+          },
+          "update": "isValid(datum.ProjectId) ? pbiCrossFilterApply(event, \"datum['ProjectId'] == _{ProjectId}_\") : pbiCrossFilterApply(event)"
+        },
+        {
+          "events": {
+            "source": "scope",
+            "type": "mouseup",
+            "markname": "focusAnchor"
+          },
+          "update": "isValid(datum.ProjectId) ? pbiCrossFilterApply(event, \"datum['ProjectId'] == _{ProjectId}_\") : pbiCrossFilterApply(event)"
+        },
+        {
+          "events": {
+            "source": "scope",
+            "type": "mouseup",
+            "markname": "focusLeader"
+          },
+          "update": "isValid(datum.ProjectId) ? pbiCrossFilterApply(event, \"datum['ProjectId'] == _{ProjectId}_\") : pbiCrossFilterApply(event)"
+        },
+        {
+          "events": {
+            "source": "view",
+            "type": "mouseup",
+            "filter": [
+              "!event.item"
+            ]
+          },
+          "update": "pbiCrossFilterClear()"
+        }
+      ]
     }
   ],
   "data": [
     {
       "name": "dataset"
+    },
+    {
+      "name": "idFreq",
+      "source": "dataset",
+      "transform": [
+        {
+          "type": "formula",
+          "as": "hasMetric",
+          "expr": "isValid(datum.MetricValue) || isValid(datum.OutcomeDeviation) || isValid(datum.ForecastDrift)"
+        },
+        {
+          "type": "filter",
+          "expr": "datum.hasMetric && isValid(datum.SanctionYear) && isValid(datum.ProjectId)"
+        },
+        {
+          "type": "aggregate",
+          "groupby": [
+            "ProjectId"
+          ],
+          "ops": [
+            "count"
+          ],
+          "as": [
+            "idN"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "duplicateIds",
+      "source": "idFreq",
+      "transform": [
+        {
+          "type": "filter",
+          "expr": "datum.idN > 1"
+        }
+      ]
+    },
+    {
+      "name": "keyAudit",
+      "source": "dataset",
+      "transform": [
+        {
+          "type": "formula",
+          "as": "hasMetric",
+          "expr": "isValid(datum.MetricValue) || isValid(datum.OutcomeDeviation) || isValid(datum.ForecastDrift)"
+        },
+        {
+          "type": "filter",
+          "expr": "datum.hasMetric && isValid(datum.SanctionYear)"
+        },
+        {
+          "type": "lookup",
+          "from": "idFreq",
+          "key": "ProjectId",
+          "fields": [
+            "ProjectId"
+          ],
+          "values": [
+            "idN"
+          ],
+          "as": [
+            "idN"
+          ]
+        },
+        {
+          "type": "formula",
+          "as": "badId",
+          "expr": "!isValid(datum.ProjectId)"
+        },
+        {
+          "type": "formula",
+          "as": "badCost",
+          "expr": "!(isValid(datum.SanctionedCost) && datum.SanctionedCost > 0)"
+        },
+        {
+          "type": "formula",
+          "as": "isDup",
+          "expr": "isValid(datum.ProjectId) && isValid(datum.idN) && datum.idN > 1"
+        },
+        {
+          "type": "aggregate",
+          "fields": [
+            "badId",
+            "badCost",
+            "isDup"
+          ],
+          "ops": [
+            "sum",
+            "sum",
+            "sum"
+          ],
+          "as": [
+            "nMissingId",
+            "nMissingCost",
+            "nDuplicateId"
+          ]
+        }
+      ]
     },
     {
       "name": "raw",
@@ -255,25 +447,30 @@
         {
           "type": "formula",
           "as": "MetricName",
-          "expr": "isValid(datum.MetricName) ? datum.MetricName : isValid(datum.OutcomeDeviation) ? 'Outcome Deviation' : 'Forecast Drift'"
+          "expr": "isValid(datum.MetricName) ? datum.MetricName : isValid(datum.OutcomeDeviation) ? 'Outcome Deviation' : isValid(datum.ForecastDrift) ? 'Forecast Drift' : 'Outcome Deviation'"
+        },
+        {
+          "type": "lookup",
+          "from": "idFreq",
+          "key": "ProjectId",
+          "fields": [
+            "ProjectId"
+          ],
+          "values": [
+            "idN"
+          ],
+          "as": [
+            "idN"
+          ]
         },
         {
           "type": "filter",
-          "expr": "isValid(datum.MetricValue) && isValid(datum.SanctionYear)"
-        },
-        {
-          "type": "window",
-          "ops": [
-            "row_number"
-          ],
-          "as": [
-            "rowNo"
-          ]
+          "expr": "isValid(datum.MetricValue) && isValid(datum.SanctionYear) && isValid(datum.ProjectId) && isValid(datum.SanctionedCost) && datum.SanctionedCost > 0 && isValid(datum.idN) && datum.idN === 1"
         },
         {
           "type": "formula",
           "as": "key",
-          "expr": "isValid(datum.ProjectId) ? datum.ProjectId : 'row-' + format(datum.rowNo, '05d')"
+          "expr": "datum.ProjectId"
         },
         {
           "type": "formula",
@@ -385,13 +582,34 @@
         },
         {
           "type": "formula",
+          "as": "absOffsetRaw",
+          "expr": "abs(datum.offsetRaw)"
+        },
+        {
+          "type": "joinaggregate",
+          "groupby": [
+            "SanctionYear",
+            "binIdx"
+          ],
+          "ops": [
+            "max"
+          ],
+          "fields": [
+            "absOffsetRaw"
+          ],
+          "as": [
+            "maxAbsOffset"
+          ]
+        },
+        {
+          "type": "formula",
           "as": "isCrowded",
-          "expr": "abs(datum.offsetRaw) > bandHalf"
+          "expr": "datum.absOffsetRaw > bandHalf"
         },
         {
           "type": "formula",
           "as": "offset",
-          "expr": "clamp(datum.offsetRaw, -bandHalf, bandHalf)"
+          "expr": "datum.maxAbsOffset <= bandHalf || datum.maxAbsOffset == 0 ? datum.offsetRaw : datum.offsetRaw * (bandHalf / datum.maxAbsOffset)"
         },
         {
           "type": "formula",
@@ -425,7 +643,7 @@
         {
           "type": "formula",
           "as": "isFocus",
-          "expr": "datum.exposureRank <= focusCount"
+          "expr": "datum.exposureRank <= focusCountEff"
         }
       ]
     },
@@ -461,13 +679,46 @@
         },
         {
           "type": "formula",
+          "as": "idealY",
+          "expr": "clamp(datum.yPx, plotTop + labelTopPad, height - labelTopPad)"
+        },
+        {
+          "type": "joinaggregate",
+          "ops": [
+            "min",
+            "max",
+            "count"
+          ],
+          "fields": [
+            "idealY",
+            "idealY",
+            "idealY"
+          ],
+          "as": [
+            "yLo",
+            "yHi",
+            "focusN"
+          ]
+        },
+        {
+          "type": "formula",
+          "as": "packSpan",
+          "expr": "max(datum.yHi - datum.yLo, max(0, datum.focusN - 1) * labelLineHeight)"
+        },
+        {
+          "type": "formula",
+          "as": "packStart",
+          "expr": "clamp((datum.yLo + datum.yHi) / 2 - datum.packSpan / 2, plotTop + labelTopPad, height - labelTopPad - datum.packSpan)"
+        },
+        {
+          "type": "formula",
           "as": "labelY",
-          "expr": "plotTop + (datum.labelSlot - 0.5) * ((height - plotTop) / focusCount)"
+          "expr": "datum.focusN <= 1 ? datum.idealY : datum.packStart + (datum.labelSlot - 1) * (datum.packSpan / max(1, datum.focusN - 1))"
         },
         {
           "type": "formula",
           "as": "labelX",
-          "expr": "plotWidth + 10"
+          "expr": "plotWidth + 8"
         }
       ]
     },
@@ -557,7 +808,7 @@
           "y": "yPx",
           "size": [
             {
-              "signal": "width"
+              "signal": "plotWidth"
             },
             {
               "signal": "height"
@@ -619,8 +870,13 @@
         },
         {
           "type": "formula",
-          "as": "w",
-          "expr": "length(datum.label) * 5.35 + 30"
+          "as": "displayLabel",
+          "expr": "colourByMagnitude && datum.k === 'adverse' ? '10\u201325% off target' : colourByMagnitude && datum.k === 'severe' ? 'More than 25% off target' : datum.label"
+        },
+        {
+          "type": "formula",
+          "as": "wNat",
+          "expr": "length(datum.displayLabel) * legendCharPx + 30"
         },
         {
           "type": "window",
@@ -628,11 +884,38 @@
             "sum"
           ],
           "fields": [
-            "w"
+            "wNat"
           ],
           "as": [
-            "cum"
+            "cumNat"
           ]
+        },
+        {
+          "type": "joinaggregate",
+          "ops": [
+            "max"
+          ],
+          "fields": [
+            "cumNat"
+          ],
+          "as": [
+            "totalNat"
+          ]
+        },
+        {
+          "type": "formula",
+          "as": "legendScale",
+          "expr": "min(1, max(0.65, (plotWidth - 16) / max(1, datum.totalNat)))"
+        },
+        {
+          "type": "formula",
+          "as": "w",
+          "expr": "datum.wNat * datum.legendScale"
+        },
+        {
+          "type": "formula",
+          "as": "cum",
+          "expr": "datum.cumNat * datum.legendScale"
         },
         {
           "type": "formula",
@@ -798,7 +1081,6 @@
       "domain": false,
       "ticks": false,
       "tickCount": 7,
-      "format": "+.0%",
       "labelFont": {
         "signal": "fontFamily"
       },
@@ -817,7 +1099,16 @@
       "titleColor": {
         "signal": "themeMuted"
       },
-      "titlePadding": 12
+      "titlePadding": 12,
+      "encode": {
+        "labels": {
+          "update": {
+            "text": {
+              "signal": "format(datum.value, valueFormat)"
+            }
+          }
+        }
+      }
     }
   ],
   "marks": [
@@ -952,7 +1243,7 @@
             "signal": "isSigned ? (scale('y', toleranceBand) + scale('y', -toleranceBand)) / 2 : (scale('y', driftThreshold) + height) / 2"
           },
           "text": {
-            "signal": "isSigned ? 'within ±10%' : 'stable'"
+            "signal": "isSigned ? 'within \u00b110%' : 'stable'"
           },
           "align": {
             "value": "left"
@@ -1094,14 +1385,14 @@
             "field": "sizeClass"
           },
           "shape": {
-            "signal": "datum.isOffScale ? 'triangle-up' : 'circle'"
+            "signal": "datum.isOffScale ? (datum.MetricValue < yMin ? 'triangle-down' : 'triangle-up') : 'circle'"
           },
           "fill": {
             "scale": "colour",
             "field": "colourBand"
           },
           "fillOpacity": {
-            "signal": "datum['__selected__'] === 'off' ? 0.15 : (printMode ? (datum.isFocus ? 0.95 : 0.20) : 0.82)"
+            "signal": "datum['__selected__'] === 'off' ? 0.15 : datum['__selected__'] === 'on' ? 1 : (printMode ? (datum.isFocus ? 0.95 : 0.20) : 0.82)"
           },
           "stroke": {
             "value": "#FFFFFF"
@@ -1113,7 +1404,8 @@
             "signal": "datum.SanctionedCost >= 100000000 ? 1 : 0"
           }
         }
-      }
+      },
+      "interactive": false
     },
     {
       "type": "text",
@@ -1167,7 +1459,7 @@
             "signal": "height + 32"
           },
           "text": {
-            "signal": "'+' + datum.nCrowded + ' clamped'"
+            "signal": "'+' + datum.nCrowded + ' compressed'"
           },
           "align": {
             "value": "center"
@@ -1215,16 +1507,20 @@
             "value": 0.6
           },
           "strokeOpacity": {
-            "value": 0.22
+            "signal": "clamp(0.35 - abs(datum.labelY - datum.yPx) / max(1, height - plotTop) * 0.2, 0.12, 0.35)"
           },
           "strokeDash": {
             "value": [
               3,
               3
             ]
+          },
+          "cursor": {
+            "value": "pointer"
           }
         }
-      }
+      },
+      "interactive": true
     },
     {
       "type": "symbol",
@@ -1246,9 +1542,13 @@
           "fill": {
             "scale": "colour",
             "field": "colourBand"
+          },
+          "cursor": {
+            "value": "pointer"
           }
         }
-      }
+      },
+      "interactive": true
     },
     {
       "type": "text",
@@ -1265,7 +1565,7 @@
             "field": "labelY"
           },
           "text": {
-            "signal": "truncate(datum.label, 18) + '  ' + format(datum.MetricValue, '+.0%')"
+            "signal": "truncate(datum.label, labelChars) + '  ' + format(datum.MetricValue, valueFormat)"
           },
           "align": {
             "value": "left"
@@ -1277,13 +1577,17 @@
             "signal": "fontFamily"
           },
           "fontSize": {
-            "value": 9.5
+            "signal": "labelFontSize"
           },
           "fill": {
             "signal": "themeInk"
+          },
+          "cursor": {
+            "value": "pointer"
           }
         }
-      }
+      },
+      "interactive": true
     },
     {
       "type": "text",
@@ -1353,10 +1657,10 @@
             "signal": "colAdverse"
           },
           "opacity": {
-            "signal": "rowCount > 0 && !hasProjectId ? 1 : 0"
+            "signal": "(missingIdCount > 0 || missingCostCount > 0 || duplicateIdCount > 0) ? 1 : 0"
           },
           "text": {
-            "value": "ProjectId absent — layout has fallen back to Power BI row order and is no longer reproducible. Add ProjectId to the visual before using this in a report."
+            "signal": "(missingIdCount > 0 ? missingIdCount + ' row(s) excluded: missing ProjectId' : '') + (missingIdCount > 0 && (duplicateIdCount > 0 || missingCostCount > 0) ? ' \u00b7 ' : '') + (duplicateIdCount > 0 ? duplicateIdCount + ' row(s) excluded: duplicate ProjectId' : '') + (duplicateIdCount > 0 && missingCostCount > 0 ? ' \u00b7 ' : '') + (missingCostCount > 0 ? missingCostCount + ' row(s) excluded: missing SanctionedCost' : '')"
           }
         }
       }
@@ -1441,7 +1745,7 @@
             "signal": "row1Y"
           },
           "text": {
-            "field": "label"
+            "field": "displayLabel"
           },
           "align": {
             "value": "left"
@@ -1486,6 +1790,9 @@
           },
           "strokeOpacity": {
             "value": 0.75
+          },
+          "opacity": {
+            "signal": "medianLegendVisible ? 1 : 0"
           }
         }
       }
@@ -1512,6 +1819,9 @@
           },
           "strokeWidth": {
             "value": 1.75
+          },
+          "opacity": {
+            "signal": "medianLegendVisible ? 1 : 0"
           }
         }
       }
@@ -1544,6 +1854,9 @@
           },
           "fill": {
             "signal": "themeInk"
+          },
+          "opacity": {
+            "signal": "medianLegendVisible ? 1 : 0"
           }
         }
       }
@@ -1566,10 +1879,14 @@
             "value": "transparent"
           },
           "tooltip": {
-            "signal": "{'Project': datum.label, 'ID': datum.key, 'Sanction year': datum.SanctionYear, 'Sanctioned': format(datum.SanctionedCost, '$,.3s'), 'Metric': metricName, 'Value': format(datum.MetricValue, '+.1%'), 'Complete': format(datum.PctComplete, '.0%'), 'Beyond axis': datum.isOffScale ? 'yes - value clamped' : 'no'}"
+            "signal": "{'Project': datum.label, 'ID': datum.key, 'Sanction year': datum.SanctionYear, 'Sanctioned': format(datum.SanctionedCost, '$,.3s'), 'Metric': metricName, 'Value': format(datum.MetricValue, valueFormatFine), 'Complete': format(datum.PctComplete, '.0%'), 'Beyond axis': datum.isOffScale ? 'yes - value clamped' : 'no'}"
+          },
+          "cursor": {
+            "value": "pointer"
           }
         }
-      }
+      },
+      "interactive": true
     },
     {
       "type": "text",
@@ -1586,7 +1903,7 @@
             "signal": "row2Y"
           },
           "text": {
-            "signal": "'▲ ' + datum.n + ' beyond axis, value clamped'"
+            "signal": "datum.n + ' beyond axis, value clamped'"
           },
           "align": {
             "value": "right"
@@ -1637,7 +1954,7 @@
         "labels": {
           "update": {
             "text": {
-              "signal": "datum.value === 'LT 10M' ? '< $10M' : datum.value === 'GE 1B' ? '≥ $1B' : datum.value === '10-100M' ? '$10–100M' : '$100M–1B'"
+              "signal": "datum.value === 'LT 10M' ? '< $10M' : datum.value === 'GE 1B' ? '\u2265 $1B' : datum.value === '10-100M' ? '$10\u2013100M' : '$100M\u20131B'"
             }
           }
         }

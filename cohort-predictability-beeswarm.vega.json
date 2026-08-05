@@ -4,7 +4,7 @@
   "usermeta": {
     "setup": {
       "requiredFields": {
-        "ProjectId": "Text. MANDATORY stable unique key. Rows with blank ProjectId are excluded from the swarm (same policy as SanctionedCost) and counted in the footer diagnostic. Fallback row-* keys are no longer used for layout \u2014 bind ProjectId with Don't summarize before shipping.",
+        "ProjectId": "Text. MANDATORY unique key. Blank IDs are excluded. Duplicate IDs are also excluded (all rows sharing a duplicated ProjectId) and counted in the footer diagnostic \u2014 duplicates break cross-filter identity, tie-breaking, and tooltips.",
         "ProjectName": "Text. Tooltip / drill-through label only.",
         "SanctionYear": "Integer. X axis position. Use the FID/authorisation year, not fiscal reporting year.",
         "SanctionedCost": "Number, absolute currency. Drives the four size classes. Not the EAC. Must be present and > 0; rows with missing/non-positive cost are EXCLUDED from the swarm (not silently sized as < $10M) and counted in the footer diagnostic.",
@@ -23,16 +23,16 @@
       },
       "determinismNotes": [
         "No force transform and no random() anywhere. Layout is a pure function of the data.",
-        "ProjectId is mandatory for plotted rows. The raw pipeline still sorts on [SanctionYear, ProjectId] before any window ranking so within-bin slots and exposure ranks are bit-identical across refreshes.",
+        "ProjectId is mandatory and must be unique among rows that otherwise qualify (valid metric, year, cost). Blank or duplicated ProjectId rows are excluded from the swarm before sort/rank so layout cannot depend on Power BI arrival order or ambiguous identity.",
         "yMin/yMax are PINNED, not data-derived. Two consequences: (a) month-over-month screenshots stay comparable, (b) it is what makes scale('y', ...) safe to call inside a data transform without creating a dataflow cycle.",
-        "Within-bin ordering is [SanctionedCost desc, ProjectId asc]. Stack offsets are then uniformly scaled to fit bandHalf when crowded, so points never clamp onto the identical \u00b1bandHalf x \u2014 relative order stays visible and isCrowded still flags the year."
+        "Within-bin ordering is [SanctionedCost desc, ProjectId asc]. Stack offsets are uniformly scaled to fit bandHalf when crowded, so points never clamp onto the identical \u00b1bandHalf x."
       ],
       "tuning": {
         "dotBinPx": "Vertical bin height in pixels. Larger bins hold more projects each, so stacks get wider. Now mode-dependent (9 signed / 5 drift) because drift is far more concentrated than deviation - measured, not guessed: at 600x360 a flat 9 left 38 drift projects clamped against the column edge, and 5 cuts that to 5.",
         "dotSpacingPx": "Horizontal slot pitch before crowd compression. Default 12. When a bin's stack would exceed bandHalf, all offsets in that bin are scaled by bandHalf/maxAbs so each project keeps a distinct x. isCrowded still marks the year so the '+N compressed' footnote fires.",
         "maturityThreshold": "Cohort median PctComplete below which the year is quarantined as not-yet-comparable. 0.7 is defensible; justify whatever you pick in the report footnote.",
         "printMode": "false = interactive page: full-contrast swarm, hover tooltips and Advanced cross-filter via the voronoi hit layer. true = report page: non-focus dots drop to 20% opacity and become a density wash, so the median line and labelled focus projects carry the message. Tooltips are worthless in a PDF \u2014 print mode exists because of that.",
-        "focusCount": "How many projects get direct labels. Ranked by exposure = |MetricValue| \u00d7 SanctionedCost. focusCount is the cap; focusCountEff may be lower on narrow tiles. Labels pack near the focus bubbles' y-range (min gap labelLineHeight), not evenly across the full plot height \u2014 that keeps leader lines short and avoids the long crossing diagonals of full-height distribution.",
+        "focusCount": "Cap on labelled projects, ranked by exposure = |MetricValue| \u00d7 SanctionedCost. focusCountEff is the effective cap: min(focusCount, width tier, floor(plotHeight / labelLineHeight)). Height awareness stops short tiles from packing more labels than (height - plotTop) can hold at labelLineHeight. Labels pack near the focus bubbles' y-range with that minimum gap.",
         "labelGutter": "Right-hand label gutter is responsive: clamp(round(width * 0.22), 72, 160). Truncation length follows gutter width. At very narrow tiles focusCountEff also drops so the gutter is not asked to hold eight labels.",
         "colourByMagnitude": "Signed mode only. false = diverging: underruns read teal/favourable. true = colour on abs(deviation) so a 20% underrun reads as adverse as a 20% overrun, with position alone carrying the sign. Choose deliberately - if the chart's thesis is predictability rather than performance, true is the defensible option, but it will get challenged in review.",
         "autoDomain": "false = pinned domain, comparable across refreshes, required for report pages. true = axis follows the filtered data extent with 8% headroom. Safe from the dataflow cycle because the extent is computed from 'raw', which sits upstream of the y scale, rather than from 'points', which sits downstream of it."
@@ -121,7 +121,7 @@
     },
     {
       "name": "focusCountEff",
-      "update": "width < 380 ? min(focusCount, 4) : width < 520 ? min(focusCount, 6) : focusCount"
+      "update": "min(focusCount, width < 380 ? 4 : width < 520 ? 6 : focusCount, max(1, floor((height - plotTop - 2 * labelTopPad) / labelLineHeight)))"
     },
     {
       "name": "labelGutter",
@@ -212,8 +212,12 @@
       "update": "length(data('keyAudit')) ? data('keyAudit')[0].nMissingCost : 0"
     },
     {
+      "name": "duplicateIdCount",
+      "update": "length(data('keyAudit')) ? data('keyAudit')[0].nDuplicateId : 0"
+    },
+    {
       "name": "hasProjectId",
-      "update": "missingIdCount == 0"
+      "update": "missingIdCount == 0 && duplicateIdCount == 0"
     },
     {
       "name": "autoDomain",
@@ -333,6 +337,105 @@
       "name": "dataset"
     },
     {
+      "name": "idFreq",
+      "source": "dataset",
+      "transform": [
+        {
+          "type": "formula",
+          "as": "hasMetric",
+          "expr": "isValid(datum.MetricValue) || isValid(datum.OutcomeDeviation) || isValid(datum.ForecastDrift)"
+        },
+        {
+          "type": "filter",
+          "expr": "datum.hasMetric && isValid(datum.SanctionYear) && isValid(datum.ProjectId)"
+        },
+        {
+          "type": "aggregate",
+          "groupby": [
+            "ProjectId"
+          ],
+          "ops": [
+            "count"
+          ],
+          "as": [
+            "idN"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "duplicateIds",
+      "source": "idFreq",
+      "transform": [
+        {
+          "type": "filter",
+          "expr": "datum.idN > 1"
+        }
+      ]
+    },
+    {
+      "name": "keyAudit",
+      "source": "dataset",
+      "transform": [
+        {
+          "type": "formula",
+          "as": "hasMetric",
+          "expr": "isValid(datum.MetricValue) || isValid(datum.OutcomeDeviation) || isValid(datum.ForecastDrift)"
+        },
+        {
+          "type": "filter",
+          "expr": "datum.hasMetric && isValid(datum.SanctionYear)"
+        },
+        {
+          "type": "lookup",
+          "from": "idFreq",
+          "key": "ProjectId",
+          "fields": [
+            "ProjectId"
+          ],
+          "values": [
+            "idN"
+          ],
+          "as": [
+            "idN"
+          ]
+        },
+        {
+          "type": "formula",
+          "as": "badId",
+          "expr": "!isValid(datum.ProjectId)"
+        },
+        {
+          "type": "formula",
+          "as": "badCost",
+          "expr": "!(isValid(datum.SanctionedCost) && datum.SanctionedCost > 0)"
+        },
+        {
+          "type": "formula",
+          "as": "isDup",
+          "expr": "isValid(datum.ProjectId) && isValid(datum.idN) && datum.idN > 1"
+        },
+        {
+          "type": "aggregate",
+          "fields": [
+            "badId",
+            "badCost",
+            "isDup"
+          ],
+          "ops": [
+            "sum",
+            "sum",
+            "sum"
+          ],
+          "as": [
+            "nMissingId",
+            "nMissingCost",
+            "nDuplicateId"
+          ]
+        }
+      ]
+    },
+    {
       "name": "raw",
       "source": "dataset",
       "transform": [
@@ -347,8 +450,22 @@
           "expr": "isValid(datum.MetricName) ? datum.MetricName : isValid(datum.OutcomeDeviation) ? 'Outcome Deviation' : isValid(datum.ForecastDrift) ? 'Forecast Drift' : 'Outcome Deviation'"
         },
         {
+          "type": "lookup",
+          "from": "idFreq",
+          "key": "ProjectId",
+          "fields": [
+            "ProjectId"
+          ],
+          "values": [
+            "idN"
+          ],
+          "as": [
+            "idN"
+          ]
+        },
+        {
           "type": "filter",
-          "expr": "isValid(datum.MetricValue) && isValid(datum.SanctionYear) && isValid(datum.ProjectId) && isValid(datum.SanctionedCost) && datum.SanctionedCost > 0"
+          "expr": "isValid(datum.MetricValue) && isValid(datum.SanctionYear) && isValid(datum.ProjectId) && isValid(datum.SanctionedCost) && datum.SanctionedCost > 0 && isValid(datum.idN) && datum.idN === 1"
         },
         {
           "type": "formula",
@@ -392,46 +509,6 @@
           "as": [
             "lo",
             "hi"
-          ]
-        }
-      ]
-    },
-    {
-      "name": "keyAudit",
-      "source": "dataset",
-      "transform": [
-        {
-          "type": "formula",
-          "as": "hasMetric",
-          "expr": "isValid(datum.MetricValue) || isValid(datum.OutcomeDeviation) || isValid(datum.ForecastDrift)"
-        },
-        {
-          "type": "filter",
-          "expr": "datum.hasMetric && isValid(datum.SanctionYear)"
-        },
-        {
-          "type": "formula",
-          "as": "badId",
-          "expr": "!isValid(datum.ProjectId)"
-        },
-        {
-          "type": "formula",
-          "as": "badCost",
-          "expr": "!(isValid(datum.SanctionedCost) && datum.SanctionedCost > 0)"
-        },
-        {
-          "type": "aggregate",
-          "fields": [
-            "badId",
-            "badCost"
-          ],
-          "ops": [
-            "sum",
-            "sum"
-          ],
-          "as": [
-            "nMissingId",
-            "nMissingCost"
           ]
         }
       ]
@@ -1580,10 +1657,10 @@
             "signal": "colAdverse"
           },
           "opacity": {
-            "signal": "rowCount > 0 && (missingIdCount > 0 || missingCostCount > 0) ? 1 : 0"
+            "signal": "(missingIdCount > 0 || missingCostCount > 0 || duplicateIdCount > 0) ? 1 : 0"
           },
           "text": {
-            "signal": "missingIdCount > 0 ? (missingIdCount + ' row(s) missing ProjectId were excluded from the swarm. ProjectId is mandatory.' + (missingCostCount > 0 ? ' Also ' + missingCostCount + ' row(s) missing SanctionedCost were excluded.' : '')) : (missingCostCount + ' row(s) missing SanctionedCost were excluded from the swarm. Bind SanctionedCost with Don\\'t summarize.')"
+            "signal": "(missingIdCount > 0 ? missingIdCount + ' row(s) excluded: missing ProjectId' : '') + (missingIdCount > 0 && (duplicateIdCount > 0 || missingCostCount > 0) ? ' \u00b7 ' : '') + (duplicateIdCount > 0 ? duplicateIdCount + ' row(s) excluded: duplicate ProjectId' : '') + (duplicateIdCount > 0 && missingCostCount > 0 ? ' \u00b7 ' : '') + (missingCostCount > 0 ? missingCostCount + ' row(s) excluded: missing SanctionedCost' : '')"
           }
         }
       }

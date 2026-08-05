@@ -1,0 +1,1655 @@
+{
+  "$schema": "https://vega.github.io/schema/vega/v5.json",
+  "description": "Sanction-year cohort predictability beeswarm. Deterministic bin-and-stack layout (no force simulation) for bit-identical report rendering. Supports two metric modes driven by an upstream Power BI field parameter.",
+  "usermeta": {
+    "setup": {
+      "requiredFields": {
+        "ProjectId": "Text. Stable unique key. Load-bearing: drives deterministic tie-breaking. Must never be blank.",
+        "ProjectName": "Text. Tooltip / drill-through label only.",
+        "SanctionYear": "Integer. X axis position. Use the FID/authorisation year, not fiscal reporting year.",
+        "SanctionedCost": "Number, absolute currency. Drives the four size classes. Not the EAC.",
+        "MetricValue": "Number as a DECIMAL RATIO, not a percent (0.15 = +15%). Driven by the field parameter.",
+        "MetricName": "Text. Must be exactly 'Outcome Deviation' or 'Forecast Drift'. Comes from the field parameter's name column. This single field flips scale, palette, and reference geometry.",
+        "PctComplete": "Number 0-1. Cohort maturity gate. If unavailable the maturity band silently disables - see note below."
+      },
+      "metricDefinitions": {
+        "Outcome Deviation": "LN(EAC / Sanctioned). Signed. Compute in log space, format as percent for display. Symmetric around zero so +100% and -50% carry equal visual weight.",
+        "Forecast Drift": "Mean Absolute Revision. SUM(ABS(EAC_t - EAC_t-1)) / Sanctioned / (snapshot count - 1). Unsigned, always >= 0. Period-normalised so a 2-year and a 6-year project are comparable. Do NOT use max-min range: a project cycling +5% -> +20% -> +5% has near-zero range but severe churn, and churn is the thing you actually care about."
+      },
+      "denebSettings": {
+        "viewport": "Set to a FIXED pixel size matching the report tile. Responsive/auto viewport reflows on export and breaks bit-identical rendering.",
+        "crossFilter": "Enable cross-filtering, then wire the voronoiHit mark using the same selection pattern as your FTE location bubble map. Deneb's selection contract is version-sensitive - reuse a spec you already know works rather than trusting this file's stub.",
+        "font": "Segoe UI only. Any font not resident in the tenant will substitute during PDF/PPT export and shift every label position."
+      },
+      "determinismNotes": [
+        "No force transform and no random() anywhere. Layout is a pure function of the data.",
+        "The collect sort on [SanctionYear, ProjectId] is mandatory. Deneb gives no row-order guarantee from Power BI, and window row_number over unsorted input is non-reproducible.",
+        "yMin/yMax are PINNED, not data-derived. Two consequences: (a) month-over-month screenshots stay comparable, (b) it is what makes scale('y', ...) safe to call inside a data transform without creating a dataflow cycle. If you switch the y domain to data-driven, the binning breaks. Do not.",
+        "Within-bin ordering is [SanctionedCost desc, ProjectId asc], so the largest project always occupies the column centre and a given project always lands in the same slot."
+      ],
+      "tuning": {
+        "dotBinPx": "Vertical bin height in pixels. Larger bins hold more projects each, so stacks get wider. Now mode-dependent (9 signed / 5 drift) because drift is far more concentrated than deviation - measured, not guessed: at 600x360 a flat 9 left 38 drift projects clamped against the column edge, and 5 cuts that to 5.",
+        "dotSpacingPx": "Horizontal slot pitch. Below ~18 the largest bubbles overlap; 7 is a deliberate trade of some overlap for column width. Raise it if your $1B+ population is dense.",
+        "maturityThreshold": "Cohort median PctComplete below which the year is quarantined as not-yet-comparable. 0.7 is defensible; justify whatever you pick in the report footnote.",
+        "printMode": "false = interactive page: full-contrast swarm, hover and cross-filter. true = report page: non-focus dots drop to 20% opacity and become a density wash, so the IQR band, median line and labelled focus projects carry the message. Tooltips are worthless in a PDF - print mode exists because of that.",
+        "focusCount": "How many projects get direct labels. Ranked by exposure = |MetricValue| x SanctionedCost, NOT by variance alone, otherwise small projects with wild percentages consume every label slot. 8 fits a standard tile; above ~12 the gutter crowds.",
+        "labelGutter": "Reserved right-hand pixel width for labels. The x scale range and bandHalf both subtract this, so columns compress when you widen it. Set to 0 to reclaim the full canvas if you drop the focus layer.",
+        "colourByMagnitude": "Signed mode only. false = diverging: underruns read teal/favourable. true = colour on abs(deviation) so a 20% underrun reads as adverse as a 20% overrun, with position alone carrying the sign. Choose deliberately - if the chart's thesis is predictability rather than performance, true is the defensible option, but it will get challenged in review.",
+        "autoDomain": "false = pinned domain, comparable across refreshes, required for report pages. true = axis follows the filtered data extent with 8% headroom. Safe from the dataflow cycle because the extent is computed from 'raw', which sits upstream of the y scale, rather than from 'points', which sits downstream of it."
+      },
+      "domainCalibration": "yMin/yMax were re-pinned against the sample fixture, not guessed. Original defaults (-0.40 to +1.50 signed, 0 to 0.60 drift) put 95% of the data in the bottom third of the axis for deviation and the bottom fifth for drift, and clipped 3% of underruns. Re-derive from your own data the same way: set the bound just past P99 and let the genuine extremes render as off-scale triangles rather than widening the axis to accommodate six projects. A domain three times too wide flattens the whole distribution into a band.",
+      "labelPlacement": "Focus labels stack in a reserved gutter, sorted by y position, evenly distributed over the plot height. No overlap is possible by construction, so no vega-label repel transform and no placement search - which is what keeps it deterministic. Leader lines connect each label to its bubble.",
+      "comprehension": {
+        "legends": "Two legends, both bottom-left so they cannot collide with the label gutter. Colour is the primary semantic encoding and now has its own legend with plain-language labels driven by a signal, so it re-labels itself when the metric mode flips. The earlier version shipped with no colour legend at all, which made the chart unreadable to anyone who had not been walked through it.",
+        "axisTitle": "'EAC vs sanctioned (log ratio, shown as %)' is precise but reads as jargon to a steering audience. Consider 'Cost outcome vs sanctioned estimate' on the chart and moving the log-ratio caveat to a report footnote.",
+        "zoom": "There is no wheel zoom, deliberately - wheel events inside a Power BI visual fight the report canvas scroll. Use autoDomain instead: false for report pages so the axis is pinned and month-to-month screenshots stay comparable, true on an exploration page so the axis follows whatever the report filters have selected. Filtering plus autoDomain IS the zoom. It bookmarks, exports cleanly and works on mobile, none of which is true of a wheel handler."
+      },
+      "layout": {
+        "topStrip": "plotTop reserves a band above the plot for the colour and size legends, and the y scale range starts there. Borrowed from the v3 revision - it is a better pattern than Vega's own legend orient, because 'bottom-left' and 'top-right' place legends INSIDE the data rectangle, which is what put the swatches on top of the 2022 and 2024 columns.",
+        "scaleChoice": "y stays symlog, deliberately. Measured against a linear y on identical data at 1520x430: symlog puts the middle 50% of projects across 169px (39% of plot height), linear compresses the same projects into 66px (15%). Linear also tripled the busiest bin, from 12 to 23. The tail is what needs compressing here, not the body.",
+        "removed": "The IQR ribbon is now off by default (showIqrBand). With the swarm already showing the distribution directly it was a third overlapping grey band competing with the tolerance zone and the quarantine tint, and nothing on the chart explained it. The x-axis title is gone - it duplicated the Power BI visual title and the year labels need no explanation.",
+        "chromeRows": "Two rows in the reserved strip. Row 1: colour legend then the median-line key. Row 2: size legend (titleOrient left so it occupies one row instead of stacking title above symbols, which is what pushed the size swatches to within 8px of the plot) and the off-scale footnote. plotTop 56 leaves ~13px clearance above the top gridline. Row positions derive from plotTop via row1Y/row2Y, so changing plotTop moves the whole strip coherently."
+      }
+    }
+  },
+  "padding": 5,
+  "signals": [
+    {
+      "name": "themeInk",
+      "value": "#22201C"
+    },
+    {
+      "name": "themeMuted",
+      "value": "#8A8378"
+    },
+    {
+      "name": "themeGrid",
+      "value": "#E6E2DA"
+    },
+    {
+      "name": "themeQuarantine",
+      "value": "#EAE5DB"
+    },
+    {
+      "name": "themeTolerance",
+      "value": "#DDE7E4"
+    },
+    {
+      "name": "colFavourable",
+      "value": "#1F6F6B"
+    },
+    {
+      "name": "colNeutral",
+      "value": "#B0A794"
+    },
+    {
+      "name": "colAdverse",
+      "value": "#B5551F"
+    },
+    {
+      "name": "colSevere",
+      "value": "#6E1A16"
+    },
+    {
+      "name": "driftLow",
+      "value": "#DCD5C6"
+    },
+    {
+      "name": "driftMid",
+      "value": "#B5551F"
+    },
+    {
+      "name": "driftHigh",
+      "value": "#5E1A14"
+    },
+    {
+      "name": "fontFamily",
+      "value": "Segoe UI"
+    },
+    {
+      "name": "printMode",
+      "value": false
+    },
+    {
+      "name": "focusCount",
+      "value": 8
+    },
+    {
+      "name": "labelGutter",
+      "value": 128
+    },
+    {
+      "name": "plotWidth",
+      "update": "width - labelGutter"
+    },
+    {
+      "name": "plotTop",
+      "value": 64
+    },
+    {
+      "name": "row1Y",
+      "update": "plotTop - 52"
+    },
+    {
+      "name": "row2Y",
+      "update": "plotTop - 30"
+    },
+    {
+      "name": "colourLegendEnd",
+      "update": "length(data('legendItems')) ? peek(data('legendItems')).lx + peek(data('legendItems')).w - 22 : 96"
+    },
+    {
+      "name": "showIqrBand",
+      "value": false
+    },
+    {
+      "name": "labelLineHeight",
+      "value": 15
+    },
+    {
+      "name": "labelTopPad",
+      "value": 8
+    },
+    {
+      "name": "colourByMagnitude",
+      "value": false
+    },
+    {
+      "name": "metricName",
+      "update": "length(data('raw')) ? data('raw')[0].MetricName : 'Outcome Deviation'"
+    },
+    {
+      "name": "isSigned",
+      "update": "metricName === 'Outcome Deviation'"
+    },
+    {
+      "name": "rowCount",
+      "update": "length(data('raw'))"
+    },
+    {
+      "name": "boundCount",
+      "update": "length(data('dataset'))"
+    },
+    {
+      "name": "probe",
+      "update": "boundCount > 0 ? data('dataset')[0] : null"
+    },
+    {
+      "name": "fieldReport",
+      "update": "probe == null ? ['Nothing is bound to this visual.', '', 'Drag these into the Values well in the Visualizations pane:', 'ProjectId, ProjectName, SanctionYear, SanctionedCost,', 'PctComplete, and OutcomeDeviation (or ForecastDrift).', '', 'Set every numeric field to \"Don\\'t summarize\" — otherwise', 'Power BI renames it \"Sum of ...\" and the spec cannot find it.'] : ['Fields arrived, but no row survived filtering.', '', 'ProjectId          ' + (isValid(probe.ProjectId) ? 'received' : 'missing'), 'ProjectName        ' + (isValid(probe.ProjectName) ? 'received' : 'missing'), 'SanctionYear       ' + (isValid(probe.SanctionYear) ? 'received' : 'MISSING - required'), 'SanctionedCost     ' + (isValid(probe.SanctionedCost) ? 'received' : 'missing'), 'PctComplete        ' + (isValid(probe.PctComplete) ? 'received' : 'missing'), 'MetricValue        ' + (isValid(probe.MetricValue) ? 'received' : 'not bound'), 'OutcomeDeviation   ' + (isValid(probe.OutcomeDeviation) ? 'received' : 'not bound'), 'ForecastDrift      ' + (isValid(probe.ForecastDrift) ? 'received' : 'not bound'), '', 'One of MetricValue / OutcomeDeviation / ForecastDrift is required.', 'A field showing \"missing\" that you did bind means Power BI', 'renamed it — check for a \"Sum of ...\" prefix in the Values well.']"
+    },
+    {
+      "name": "hasProjectId",
+      "update": "rowCount == 0 ? true : isValid(data('raw')[0].ProjectId)"
+    },
+    {
+      "name": "autoDomain",
+      "value": false
+    },
+    {
+      "name": "dataLo",
+      "update": "length(data('bounds')) ? data('bounds')[0].lo : 0"
+    },
+    {
+      "name": "dataHi",
+      "update": "length(data('bounds')) ? data('bounds')[0].hi : 1"
+    },
+    {
+      "name": "dataPad",
+      "update": "max((dataHi - dataLo) * 0.08, 0.01)"
+    },
+    {
+      "name": "yMin",
+      "update": "autoDomain && rowCount > 0 ? (isSigned ? min(0, dataLo - dataPad) : 0) : (isSigned ? -0.60 : 0)"
+    },
+    {
+      "name": "yMax",
+      "update": "autoDomain && rowCount > 0 ? dataHi + dataPad : (isSigned ? 1.00 : 0.22)"
+    },
+    {
+      "name": "symlogConstant",
+      "value": 0.08
+    },
+    {
+      "name": "toleranceBand",
+      "value": 0.1
+    },
+    {
+      "name": "driftThreshold",
+      "value": 0.1
+    },
+    {
+      "name": "maturityThreshold",
+      "value": 0.7
+    },
+    {
+      "name": "dotBinPx",
+      "update": "isSigned ? 9 : 5"
+    },
+    {
+      "name": "dotSpacingPx",
+      "value": 7
+    },
+    {
+      "name": "bandHalf",
+      "update": "max(12, (plotWidth / max(1, length(domain('x')))) / 2 - 8)"
+    },
+    {
+      "name": "yAxisTitle",
+      "update": "isSigned ? 'EAC vs sanctioned (log ratio, shown as %)' : 'Mean absolute forecast revision, % of sanctioned'"
+    }
+  ],
+  "data": [
+    {
+      "name": "dataset"
+    },
+    {
+      "name": "raw",
+      "source": "dataset",
+      "transform": [
+        {
+          "type": "formula",
+          "as": "MetricValue",
+          "expr": "isValid(datum.MetricValue) ? datum.MetricValue : isValid(datum.OutcomeDeviation) ? datum.OutcomeDeviation : datum.ForecastDrift"
+        },
+        {
+          "type": "formula",
+          "as": "MetricName",
+          "expr": "isValid(datum.MetricName) ? datum.MetricName : isValid(datum.OutcomeDeviation) ? 'Outcome Deviation' : 'Forecast Drift'"
+        },
+        {
+          "type": "filter",
+          "expr": "isValid(datum.MetricValue) && isValid(datum.SanctionYear)"
+        },
+        {
+          "type": "window",
+          "ops": [
+            "row_number"
+          ],
+          "as": [
+            "rowNo"
+          ]
+        },
+        {
+          "type": "formula",
+          "as": "key",
+          "expr": "isValid(datum.ProjectId) ? datum.ProjectId : 'row-' + format(datum.rowNo, '05d')"
+        },
+        {
+          "type": "formula",
+          "as": "label",
+          "expr": "isValid(datum.ProjectName) ? datum.ProjectName : datum.key"
+        },
+        {
+          "type": "collect",
+          "sort": {
+            "field": [
+              "SanctionYear",
+              "key"
+            ],
+            "order": [
+              "ascending",
+              "ascending"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "bounds",
+      "source": "raw",
+      "transform": [
+        {
+          "type": "aggregate",
+          "fields": [
+            "MetricValue",
+            "MetricValue"
+          ],
+          "ops": [
+            "min",
+            "max"
+          ],
+          "as": [
+            "lo",
+            "hi"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "points",
+      "source": "raw",
+      "transform": [
+        {
+          "type": "formula",
+          "as": "vPlot",
+          "expr": "clamp(datum.MetricValue, yMin, yMax)"
+        },
+        {
+          "type": "formula",
+          "as": "isOffScale",
+          "expr": "datum.MetricValue > yMax || datum.MetricValue < yMin"
+        },
+        {
+          "type": "formula",
+          "as": "yPx",
+          "expr": "scale('y', datum.vPlot)"
+        },
+        {
+          "type": "formula",
+          "as": "binIdx",
+          "expr": "floor(datum.yPx / dotBinPx)"
+        },
+        {
+          "type": "formula",
+          "as": "sizeClass",
+          "expr": "datum.SanctionedCost >= 1000000000 ? 'GE 1B' : datum.SanctionedCost >= 100000000 ? '100M-1B' : datum.SanctionedCost >= 10000000 ? '10-100M' : 'LT 10M'"
+        },
+        {
+          "type": "formula",
+          "as": "colourBand",
+          "expr": "isSigned ? (colourByMagnitude ? (abs(datum.MetricValue) > 0.25 ? 'severe' : abs(datum.MetricValue) > toleranceBand ? 'adverse' : 'neutral') : (datum.MetricValue > 0.25 ? 'severe' : datum.MetricValue > toleranceBand ? 'adverse' : datum.MetricValue < -toleranceBand ? 'favourable' : 'neutral')) : (datum.MetricValue >= 0.25 ? 'driftHigh' : datum.MetricValue >= driftThreshold ? 'driftMid' : 'driftLow')"
+        },
+        {
+          "type": "window",
+          "groupby": [
+            "SanctionYear",
+            "binIdx"
+          ],
+          "sort": {
+            "field": [
+              "SanctionedCost",
+              "key"
+            ],
+            "order": [
+              "descending",
+              "ascending"
+            ]
+          },
+          "ops": [
+            "row_number"
+          ],
+          "as": [
+            "slotRank"
+          ]
+        },
+        {
+          "type": "formula",
+          "as": "slot",
+          "expr": "datum.slotRank - 1"
+        },
+        {
+          "type": "formula",
+          "as": "offsetRaw",
+          "expr": "(datum.slot % 2 === 0 ? 1 : -1) * ceil(datum.slot / 2) * dotSpacingPx"
+        },
+        {
+          "type": "formula",
+          "as": "isCrowded",
+          "expr": "abs(datum.offsetRaw) > bandHalf"
+        },
+        {
+          "type": "formula",
+          "as": "offset",
+          "expr": "clamp(datum.offsetRaw, -bandHalf, bandHalf)"
+        },
+        {
+          "type": "formula",
+          "as": "xPx",
+          "expr": "scale('x', datum.SanctionYear) + datum.offset"
+        },
+        {
+          "type": "formula",
+          "as": "exposure",
+          "expr": "abs(datum.MetricValue) * datum.SanctionedCost"
+        },
+        {
+          "type": "window",
+          "sort": {
+            "field": [
+              "exposure",
+              "key"
+            ],
+            "order": [
+              "descending",
+              "ascending"
+            ]
+          },
+          "ops": [
+            "row_number"
+          ],
+          "as": [
+            "exposureRank"
+          ]
+        },
+        {
+          "type": "formula",
+          "as": "isFocus",
+          "expr": "datum.exposureRank <= focusCount"
+        }
+      ]
+    },
+    {
+      "name": "focus",
+      "source": "points",
+      "transform": [
+        {
+          "type": "filter",
+          "expr": "datum.isFocus"
+        },
+        {
+          "type": "collect",
+          "sort": {
+            "field": [
+              "yPx",
+              "key"
+            ],
+            "order": [
+              "ascending",
+              "ascending"
+            ]
+          }
+        },
+        {
+          "type": "window",
+          "ops": [
+            "row_number"
+          ],
+          "as": [
+            "labelSlot"
+          ]
+        },
+        {
+          "type": "formula",
+          "as": "labelY",
+          "expr": "plotTop + (datum.labelSlot - 0.5) * ((height - plotTop) / focusCount)"
+        },
+        {
+          "type": "formula",
+          "as": "labelX",
+          "expr": "plotWidth + 10"
+        }
+      ]
+    },
+    {
+      "name": "cohort",
+      "source": "raw",
+      "transform": [
+        {
+          "type": "aggregate",
+          "groupby": [
+            "SanctionYear"
+          ],
+          "fields": [
+            "MetricValue",
+            "MetricValue",
+            "MetricValue",
+            "MetricValue",
+            "PctComplete"
+          ],
+          "ops": [
+            "count",
+            "median",
+            "q1",
+            "q3",
+            "median"
+          ],
+          "as": [
+            "n",
+            "med",
+            "q1",
+            "q3",
+            "medComplete"
+          ]
+        },
+        {
+          "type": "formula",
+          "as": "immature",
+          "expr": "isValid(datum.medComplete) && datum.medComplete < maturityThreshold"
+        },
+        {
+          "type": "collect",
+          "sort": {
+            "field": "SanctionYear"
+          }
+        }
+      ]
+    },
+    {
+      "name": "quarantine",
+      "source": "cohort",
+      "transform": [
+        {
+          "type": "filter",
+          "expr": "datum.immature"
+        }
+      ]
+    },
+    {
+      "name": "crowdedFlags",
+      "source": "points",
+      "transform": [
+        {
+          "type": "filter",
+          "expr": "datum.isCrowded"
+        },
+        {
+          "type": "aggregate",
+          "groupby": [
+            "SanctionYear"
+          ],
+          "ops": [
+            "count"
+          ],
+          "as": [
+            "nCrowded"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "voronoiHit",
+      "source": "points",
+      "transform": [
+        {
+          "type": "voronoi",
+          "x": "xPx",
+          "y": "yPx",
+          "size": [
+            {
+              "signal": "width"
+            },
+            {
+              "signal": "height"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "legendItems",
+      "values": [
+        {
+          "k": "favourable",
+          "sgn": 1,
+          "mag": 0,
+          "label": "Under by more than 10%"
+        },
+        {
+          "k": "neutral",
+          "sgn": 1,
+          "mag": 1,
+          "label": "Within 10%"
+        },
+        {
+          "k": "adverse",
+          "sgn": 1,
+          "mag": 1,
+          "label": "Over by 10-25%"
+        },
+        {
+          "k": "severe",
+          "sgn": 1,
+          "mag": 1,
+          "label": "Over by more than 25%"
+        },
+        {
+          "k": "driftLow",
+          "sgn": 0,
+          "mag": 1,
+          "label": "Stable, under 10%"
+        },
+        {
+          "k": "driftMid",
+          "sgn": 0,
+          "mag": 1,
+          "label": "Revising, 10-25%"
+        },
+        {
+          "k": "driftHigh",
+          "sgn": 0,
+          "mag": 1,
+          "label": "Volatile, over 25%"
+        }
+      ],
+      "transform": [
+        {
+          "type": "filter",
+          "expr": "datum.sgn === (isSigned ? 1 : 0) && (colourByMagnitude && !datum.mag ? false : true)"
+        },
+        {
+          "type": "formula",
+          "as": "w",
+          "expr": "length(datum.label) * 5.35 + 30"
+        },
+        {
+          "type": "window",
+          "ops": [
+            "sum"
+          ],
+          "fields": [
+            "w"
+          ],
+          "as": [
+            "cum"
+          ]
+        },
+        {
+          "type": "formula",
+          "as": "lx",
+          "expr": "96 + datum.cum - datum.w"
+        }
+      ]
+    },
+    {
+      "name": "offScale",
+      "source": "points",
+      "transform": [
+        {
+          "type": "filter",
+          "expr": "datum.isOffScale"
+        },
+        {
+          "type": "aggregate",
+          "ops": [
+            "count"
+          ],
+          "as": [
+            "n"
+          ]
+        },
+        {
+          "type": "filter",
+          "expr": "datum.n > 0"
+        }
+      ]
+    }
+  ],
+  "scales": [
+    {
+      "name": "x",
+      "type": "point",
+      "range": {
+        "signal": "[0, plotWidth]"
+      },
+      "padding": 0.5,
+      "domain": {
+        "data": "raw",
+        "field": "SanctionYear",
+        "sort": true
+      }
+    },
+    {
+      "name": "y",
+      "type": "symlog",
+      "constant": {
+        "signal": "symlogConstant"
+      },
+      "range": [
+        {
+          "signal": "height"
+        },
+        {
+          "signal": "plotTop"
+        }
+      ],
+      "nice": false,
+      "zero": false,
+      "domain": [
+        {
+          "signal": "yMin"
+        },
+        {
+          "signal": "yMax"
+        }
+      ]
+    },
+    {
+      "name": "size",
+      "type": "ordinal",
+      "domain": [
+        "LT 10M",
+        "10-100M",
+        "100M-1B",
+        "GE 1B"
+      ],
+      "range": [
+        30,
+        70,
+        140,
+        260
+      ]
+    },
+    {
+      "name": "colour",
+      "type": "ordinal",
+      "domain": [
+        "favourable",
+        "neutral",
+        "adverse",
+        "severe",
+        "driftLow",
+        "driftMid",
+        "driftHigh"
+      ],
+      "range": [
+        {
+          "signal": "colFavourable"
+        },
+        {
+          "signal": "colNeutral"
+        },
+        {
+          "signal": "colAdverse"
+        },
+        {
+          "signal": "colSevere"
+        },
+        {
+          "signal": "driftLow"
+        },
+        {
+          "signal": "driftMid"
+        },
+        {
+          "signal": "driftHigh"
+        }
+      ]
+    }
+  ],
+  "axes": [
+    {
+      "orient": "bottom",
+      "scale": "x",
+      "domain": true,
+      "domainColor": {
+        "signal": "themeGrid"
+      },
+      "ticks": false,
+      "labelFont": {
+        "signal": "fontFamily"
+      },
+      "labelFontSize": 11,
+      "labelColor": {
+        "signal": "themeInk"
+      },
+      "labelPadding": 6,
+      "titleFont": {
+        "signal": "fontFamily"
+      },
+      "titleFontSize": 11,
+      "titleColor": {
+        "signal": "themeMuted"
+      },
+      "titleFontWeight": "normal",
+      "titlePadding": 0
+    },
+    {
+      "orient": "left",
+      "scale": "y",
+      "grid": true,
+      "gridColor": {
+        "signal": "themeGrid"
+      },
+      "gridDash": [
+        1,
+        3
+      ],
+      "domain": false,
+      "ticks": false,
+      "tickCount": 7,
+      "format": "+.0%",
+      "labelFont": {
+        "signal": "fontFamily"
+      },
+      "labelFontSize": 10,
+      "labelColor": {
+        "signal": "themeMuted"
+      },
+      "title": {
+        "signal": "yAxisTitle"
+      },
+      "titleFont": {
+        "signal": "fontFamily"
+      },
+      "titleFontSize": 11,
+      "titleFontWeight": "normal",
+      "titleColor": {
+        "signal": "themeMuted"
+      },
+      "titlePadding": 12
+    }
+  ],
+  "marks": [
+    {
+      "type": "rect",
+      "name": "quarantineBand",
+      "from": {
+        "data": "quarantine"
+      },
+      "encode": {
+        "update": {
+          "x": {
+            "signal": "scale('x', datum.SanctionYear) - bandHalf - 6"
+          },
+          "width": {
+            "signal": "2 * bandHalf + 12"
+          },
+          "y": {
+            "signal": "plotTop"
+          },
+          "y2": {
+            "signal": "height"
+          },
+          "fill": {
+            "signal": "themeQuarantine"
+          },
+          "fillOpacity": {
+            "value": 0.9
+          }
+        }
+      }
+    },
+    {
+      "type": "text",
+      "name": "quarantineLabel",
+      "from": {
+        "data": "quarantine"
+      },
+      "encode": {
+        "update": {
+          "x": {
+            "signal": "scale('x', datum.SanctionYear)"
+          },
+          "y": {
+            "signal": "plotTop + 8"
+          },
+          "text": {
+            "value": "Not yet comparable"
+          },
+          "align": {
+            "value": "center"
+          },
+          "baseline": {
+            "value": "top"
+          },
+          "font": {
+            "signal": "fontFamily"
+          },
+          "fontSize": {
+            "value": 9
+          },
+          "fontStyle": {
+            "value": "italic"
+          },
+          "fill": {
+            "signal": "themeMuted"
+          }
+        }
+      }
+    },
+    {
+      "type": "rect",
+      "name": "toleranceZone",
+      "encode": {
+        "update": {
+          "x": {
+            "value": 0
+          },
+          "x2": {
+            "signal": "plotWidth"
+          },
+          "y": {
+            "signal": "isSigned ? scale('y', toleranceBand) : scale('y', driftThreshold)"
+          },
+          "y2": {
+            "signal": "isSigned ? scale('y', -toleranceBand) : height"
+          },
+          "fill": {
+            "signal": "themeTolerance"
+          },
+          "fillOpacity": {
+            "value": 0.55
+          }
+        }
+      }
+    },
+    {
+      "type": "rule",
+      "name": "baseline",
+      "encode": {
+        "update": {
+          "x": {
+            "value": 0
+          },
+          "x2": {
+            "signal": "plotWidth"
+          },
+          "y": {
+            "signal": "isSigned ? scale('y', 0) : height"
+          },
+          "stroke": {
+            "signal": "themeInk"
+          },
+          "strokeWidth": {
+            "value": 1
+          },
+          "strokeOpacity": {
+            "value": 0.45
+          }
+        }
+      }
+    },
+    {
+      "type": "text",
+      "name": "bandLabel",
+      "encode": {
+        "update": {
+          "x": {
+            "value": 5
+          },
+          "y": {
+            "signal": "isSigned ? (scale('y', toleranceBand) + scale('y', -toleranceBand)) / 2 : (scale('y', driftThreshold) + height) / 2"
+          },
+          "text": {
+            "signal": "isSigned ? 'within ±10%' : 'stable'"
+          },
+          "align": {
+            "value": "left"
+          },
+          "baseline": {
+            "value": "middle"
+          },
+          "font": {
+            "signal": "fontFamily"
+          },
+          "fontSize": {
+            "value": 9
+          },
+          "fontStyle": {
+            "value": "italic"
+          },
+          "fill": {
+            "signal": "themeMuted"
+          }
+        }
+      }
+    },
+    {
+      "type": "area",
+      "name": "cohortIqr",
+      "from": {
+        "data": "cohort"
+      },
+      "encode": {
+        "update": {
+          "x": {
+            "scale": "x",
+            "field": "SanctionYear"
+          },
+          "y": {
+            "scale": "y",
+            "field": "q1"
+          },
+          "y2": {
+            "scale": "y",
+            "field": "q3"
+          },
+          "fill": {
+            "signal": "themeInk"
+          },
+          "fillOpacity": {
+            "value": 0.07
+          },
+          "interpolate": {
+            "value": "linear"
+          },
+          "opacity": {
+            "signal": "showIqrBand ? 1 : 0"
+          }
+        }
+      }
+    },
+    {
+      "type": "line",
+      "name": "cohortMedian",
+      "from": {
+        "data": "cohort"
+      },
+      "encode": {
+        "update": {
+          "x": {
+            "scale": "x",
+            "field": "SanctionYear"
+          },
+          "y": {
+            "scale": "y",
+            "field": "med"
+          },
+          "stroke": {
+            "signal": "themeInk"
+          },
+          "strokeWidth": {
+            "value": 1.75
+          },
+          "strokeOpacity": {
+            "value": 0.75
+          },
+          "interpolate": {
+            "value": "linear"
+          },
+          "defined": {
+            "value": true
+          }
+        }
+      }
+    },
+    {
+      "type": "symbol",
+      "name": "cohortMedianDot",
+      "from": {
+        "data": "cohort"
+      },
+      "encode": {
+        "update": {
+          "x": {
+            "scale": "x",
+            "field": "SanctionYear"
+          },
+          "y": {
+            "scale": "y",
+            "field": "med"
+          },
+          "size": {
+            "value": 46
+          },
+          "fill": {
+            "value": "#FFFFFF"
+          },
+          "stroke": {
+            "signal": "themeInk"
+          },
+          "strokeWidth": {
+            "value": 1.75
+          }
+        }
+      }
+    },
+    {
+      "type": "symbol",
+      "name": "projectDot",
+      "from": {
+        "data": "points"
+      },
+      "encode": {
+        "update": {
+          "x": {
+            "field": "xPx"
+          },
+          "y": {
+            "field": "yPx"
+          },
+          "size": {
+            "scale": "size",
+            "field": "sizeClass"
+          },
+          "shape": {
+            "signal": "datum.isOffScale ? 'triangle-up' : 'circle'"
+          },
+          "fill": {
+            "scale": "colour",
+            "field": "colourBand"
+          },
+          "fillOpacity": {
+            "signal": "datum['__selected__'] === 'off' ? 0.15 : (printMode ? (datum.isFocus ? 0.95 : 0.20) : 0.82)"
+          },
+          "stroke": {
+            "value": "#FFFFFF"
+          },
+          "strokeWidth": {
+            "signal": "printMode && !datum.isFocus ? 0 : 0.6"
+          },
+          "zindex": {
+            "signal": "datum.SanctionedCost >= 100000000 ? 1 : 0"
+          }
+        }
+      }
+    },
+    {
+      "type": "text",
+      "name": "cohortN",
+      "from": {
+        "data": "cohort"
+      },
+      "encode": {
+        "update": {
+          "x": {
+            "scale": "x",
+            "field": "SanctionYear"
+          },
+          "y": {
+            "signal": "height + 20"
+          },
+          "text": {
+            "signal": "'n = ' + datum.n"
+          },
+          "align": {
+            "value": "center"
+          },
+          "baseline": {
+            "value": "top"
+          },
+          "font": {
+            "signal": "fontFamily"
+          },
+          "fontSize": {
+            "value": 9
+          },
+          "fill": {
+            "signal": "themeMuted"
+          }
+        }
+      }
+    },
+    {
+      "type": "text",
+      "name": "crowdedNote",
+      "from": {
+        "data": "crowdedFlags"
+      },
+      "encode": {
+        "update": {
+          "x": {
+            "scale": "x",
+            "field": "SanctionYear"
+          },
+          "y": {
+            "signal": "height + 32"
+          },
+          "text": {
+            "signal": "'+' + datum.nCrowded + ' clamped'"
+          },
+          "align": {
+            "value": "center"
+          },
+          "baseline": {
+            "value": "top"
+          },
+          "font": {
+            "signal": "fontFamily"
+          },
+          "fontSize": {
+            "value": 8
+          },
+          "fill": {
+            "signal": "colAdverse"
+          }
+        }
+      }
+    },
+    {
+      "type": "rule",
+      "name": "focusLeader",
+      "from": {
+        "data": "focus"
+      },
+      "encode": {
+        "update": {
+          "x": {
+            "field": "xPx"
+          },
+          "y": {
+            "field": "yPx"
+          },
+          "x2": {
+            "field": "labelX"
+          },
+          "y2": {
+            "field": "labelY"
+          },
+          "stroke": {
+            "scale": "colour",
+            "field": "colourBand"
+          },
+          "strokeWidth": {
+            "value": 0.6
+          },
+          "strokeOpacity": {
+            "value": 0.22
+          },
+          "strokeDash": {
+            "value": [
+              3,
+              3
+            ]
+          }
+        }
+      }
+    },
+    {
+      "type": "symbol",
+      "name": "focusAnchor",
+      "from": {
+        "data": "focus"
+      },
+      "encode": {
+        "update": {
+          "x": {
+            "field": "labelX"
+          },
+          "y": {
+            "field": "labelY"
+          },
+          "size": {
+            "value": 18
+          },
+          "fill": {
+            "scale": "colour",
+            "field": "colourBand"
+          }
+        }
+      }
+    },
+    {
+      "type": "text",
+      "name": "focusLabel",
+      "from": {
+        "data": "focus"
+      },
+      "encode": {
+        "update": {
+          "x": {
+            "signal": "datum.labelX + 7"
+          },
+          "y": {
+            "field": "labelY"
+          },
+          "text": {
+            "signal": "truncate(datum.label, 18) + '  ' + format(datum.MetricValue, '+.0%')"
+          },
+          "align": {
+            "value": "left"
+          },
+          "baseline": {
+            "value": "middle"
+          },
+          "font": {
+            "signal": "fontFamily"
+          },
+          "fontSize": {
+            "value": 9.5
+          },
+          "fill": {
+            "signal": "themeInk"
+          }
+        }
+      }
+    },
+    {
+      "type": "text",
+      "name": "diagNoData",
+      "encode": {
+        "update": {
+          "x": {
+            "signal": "plotWidth / 2"
+          },
+          "y": {
+            "signal": "(plotTop + height) / 2 - 24"
+          },
+          "align": {
+            "value": "center"
+          },
+          "baseline": {
+            "value": "middle"
+          },
+          "font": {
+            "signal": "fontFamily"
+          },
+          "fontSize": {
+            "value": 11
+          },
+          "lineHeight": {
+            "value": 17
+          },
+          "fill": {
+            "signal": "colAdverse"
+          },
+          "opacity": {
+            "signal": "rowCount == 0 ? 1 : 0"
+          },
+          "text": {
+            "signal": "fieldReport"
+          }
+        }
+      }
+    },
+    {
+      "type": "text",
+      "name": "diagNoKey",
+      "encode": {
+        "update": {
+          "x": {
+            "value": 0
+          },
+          "y": {
+            "signal": "height + 44"
+          },
+          "align": {
+            "value": "left"
+          },
+          "baseline": {
+            "value": "top"
+          },
+          "font": {
+            "signal": "fontFamily"
+          },
+          "fontSize": {
+            "value": 9
+          },
+          "fontStyle": {
+            "value": "italic"
+          },
+          "fill": {
+            "signal": "colAdverse"
+          },
+          "opacity": {
+            "signal": "rowCount > 0 && !hasProjectId ? 1 : 0"
+          },
+          "text": {
+            "value": "ProjectId absent — layout has fallen back to Power BI row order and is no longer reproducible. Add ProjectId to the visual before using this in a report."
+          }
+        }
+      }
+    },
+    {
+      "type": "text",
+      "name": "colourLegendTitle",
+      "encode": {
+        "update": {
+          "x": {
+            "value": 0
+          },
+          "y": {
+            "signal": "row1Y"
+          },
+          "text": {
+            "signal": "isSigned ? 'Cost outcome' : 'Forecast stability'"
+          },
+          "align": {
+            "value": "left"
+          },
+          "baseline": {
+            "value": "middle"
+          },
+          "font": {
+            "signal": "fontFamily"
+          },
+          "fontSize": {
+            "value": 10
+          },
+          "fill": {
+            "signal": "themeMuted"
+          }
+        }
+      }
+    },
+    {
+      "type": "symbol",
+      "name": "colourLegendSymbol",
+      "from": {
+        "data": "legendItems"
+      },
+      "encode": {
+        "update": {
+          "x": {
+            "field": "lx"
+          },
+          "y": {
+            "signal": "row1Y"
+          },
+          "size": {
+            "value": 95
+          },
+          "shape": {
+            "value": "circle"
+          },
+          "fill": {
+            "scale": "colour",
+            "field": "k"
+          },
+          "stroke": {
+            "value": "#FFFFFF"
+          },
+          "strokeWidth": {
+            "value": 0.6
+          }
+        }
+      }
+    },
+    {
+      "type": "text",
+      "name": "colourLegendLabel",
+      "from": {
+        "data": "legendItems"
+      },
+      "encode": {
+        "update": {
+          "x": {
+            "signal": "datum.lx + 9"
+          },
+          "y": {
+            "signal": "row1Y"
+          },
+          "text": {
+            "field": "label"
+          },
+          "align": {
+            "value": "left"
+          },
+          "baseline": {
+            "value": "middle"
+          },
+          "font": {
+            "signal": "fontFamily"
+          },
+          "fontSize": {
+            "value": 9
+          },
+          "fill": {
+            "signal": "themeInk"
+          }
+        }
+      }
+    },
+    {
+      "type": "rule",
+      "name": "medianLegendLine",
+      "encode": {
+        "update": {
+          "x": {
+            "signal": "colourLegendEnd + 34"
+          },
+          "x2": {
+            "signal": "colourLegendEnd + 66"
+          },
+          "y": {
+            "signal": "row1Y"
+          },
+          "y2": {
+            "signal": "row1Y"
+          },
+          "stroke": {
+            "signal": "themeInk"
+          },
+          "strokeWidth": {
+            "value": 1.75
+          },
+          "strokeOpacity": {
+            "value": 0.75
+          }
+        }
+      }
+    },
+    {
+      "type": "symbol",
+      "name": "medianLegendDot",
+      "encode": {
+        "update": {
+          "x": {
+            "signal": "colourLegendEnd + 50"
+          },
+          "y": {
+            "signal": "row1Y"
+          },
+          "size": {
+            "value": 46
+          },
+          "fill": {
+            "value": "#FFFFFF"
+          },
+          "stroke": {
+            "signal": "themeInk"
+          },
+          "strokeWidth": {
+            "value": 1.75
+          }
+        }
+      }
+    },
+    {
+      "type": "text",
+      "name": "medianLegendLabel",
+      "encode": {
+        "update": {
+          "x": {
+            "signal": "colourLegendEnd + 74"
+          },
+          "y": {
+            "signal": "row1Y"
+          },
+          "text": {
+            "signal": "isSigned ? 'Median outcome per cohort' : 'Median drift per cohort'"
+          },
+          "align": {
+            "value": "left"
+          },
+          "baseline": {
+            "value": "middle"
+          },
+          "font": {
+            "signal": "fontFamily"
+          },
+          "fontSize": {
+            "value": 9
+          },
+          "fill": {
+            "signal": "themeInk"
+          }
+        }
+      }
+    },
+    {
+      "type": "path",
+      "name": "hitLayer",
+      "from": {
+        "data": "voronoiHit"
+      },
+      "encode": {
+        "update": {
+          "path": {
+            "field": "path"
+          },
+          "fill": {
+            "value": "transparent"
+          },
+          "stroke": {
+            "value": "transparent"
+          },
+          "tooltip": {
+            "signal": "{'Project': datum.label, 'ID': datum.key, 'Sanction year': datum.SanctionYear, 'Sanctioned': format(datum.SanctionedCost, '$,.3s'), 'Metric': metricName, 'Value': format(datum.MetricValue, '+.1%'), 'Complete': format(datum.PctComplete, '.0%'), 'Beyond axis': datum.isOffScale ? 'yes - value clamped' : 'no'}"
+          }
+        }
+      }
+    },
+    {
+      "type": "text",
+      "name": "offScaleNote",
+      "from": {
+        "data": "offScale"
+      },
+      "encode": {
+        "update": {
+          "x": {
+            "signal": "plotWidth"
+          },
+          "y": {
+            "signal": "row2Y"
+          },
+          "text": {
+            "signal": "'▲ ' + datum.n + ' beyond axis, value clamped'"
+          },
+          "align": {
+            "value": "right"
+          },
+          "baseline": {
+            "value": "top"
+          },
+          "font": {
+            "signal": "fontFamily"
+          },
+          "fontSize": {
+            "value": 8.5
+          },
+          "fill": {
+            "signal": "themeMuted"
+          }
+        }
+      }
+    }
+  ],
+  "legends": [
+    {
+      "type": "symbol",
+      "size": "size",
+      "title": "Sanctioned value",
+      "orient": "none",
+      "direction": "horizontal",
+      "symbolFillColor": {
+        "signal": "themeMuted"
+      },
+      "symbolStrokeColor": "#FFFFFF",
+      "titleFont": {
+        "signal": "fontFamily"
+      },
+      "titleFontSize": 10,
+      "titleFontWeight": "normal",
+      "titleColor": {
+        "signal": "themeMuted"
+      },
+      "labelFont": {
+        "signal": "fontFamily"
+      },
+      "labelFontSize": 9,
+      "labelColor": {
+        "signal": "themeInk"
+      },
+      "encode": {
+        "labels": {
+          "update": {
+            "text": {
+              "signal": "datum.value === 'LT 10M' ? '< $10M' : datum.value === 'GE 1B' ? '≥ $1B' : datum.value === '10-100M' ? '$10–100M' : '$100M–1B'"
+            }
+          }
+        }
+      },
+      "legendX": {
+        "value": 0
+      },
+      "legendY": {
+        "signal": "row2Y - 8"
+      },
+      "titleOrient": "left",
+      "titlePadding": 10
+    }
+  ]
+}

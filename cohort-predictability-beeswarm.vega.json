@@ -4,7 +4,7 @@
   "usermeta": {
     "setup": {
       "requiredFields": {
-        "ProjectId": "Text. Stable unique key. Load-bearing: drives deterministic tie-breaking. Must never be blank.",
+        "ProjectId": "Text. MANDATORY stable unique key. Rows with blank ProjectId are excluded from the swarm (same policy as SanctionedCost) and counted in the footer diagnostic. Fallback row-* keys are no longer used for layout \u2014 bind ProjectId with Don't summarize before shipping.",
         "ProjectName": "Text. Tooltip / drill-through label only.",
         "SanctionYear": "Integer. X axis position. Use the FID/authorisation year, not fiscal reporting year.",
         "SanctionedCost": "Number, absolute currency. Drives the four size classes. Not the EAC. Must be present and > 0; rows with missing/non-positive cost are EXCLUDED from the swarm (not silently sized as < $10M) and counted in the footer diagnostic.",
@@ -18,19 +18,18 @@
       },
       "denebSettings": {
         "viewport": "Set to a FIXED pixel size matching the report tile. Responsive/auto viewport reflows on export and breaks bit-identical rendering.",
-        "crossFilter": "Enable 'Expose cross-filtering values for dataset rows', set management mode to Advanced, and keep a fixed viewport. The spec wires pbiCrossFilterApply on hitLayer and focus label/anchor/leader mouseup (filter by ProjectId) and pbiCrossFilterClear on view mouseup outside those marks. Voronoi extent is plotWidth\u00d7height so hit polygons do not cover the label gutter. Simple mode cannot resolve voronoi-transformed marks \u2014 Advanced is required.",
+        "crossFilter": "Enable 'Expose cross-filtering values for dataset rows', set management mode to Advanced. pbiCrossFilterApply fires on hitLayer / focusLabel / focusAnchor / focusLeader. pbiCrossFilterClear fires only when mouseup hits no mark (blank canvas) \u2014 not when clicking median lines, legends, quarantine labels, or other chrome. Voronoi extent is plotWidth\u00d7height.",
         "font": "Segoe UI only. Any font not resident in the tenant will substitute during PDF/PPT export and shift every label position."
       },
       "determinismNotes": [
         "No force transform and no random() anywhere. Layout is a pure function of the data.",
-        "Raw pipeline order is load-bearing: provisionalKey \u2192 collect sort \u2192 row_number \u2192 fallback key. Never generate row_number before the sort \u2014 Deneb gives no arrival-order guarantee from Power BI, and pre-sort row numbers make blank-ProjectId fallback keys non-reproducible.",
-        "provisionalKey is ProjectId when present, otherwise a content fingerprint of SanctionYear|MetricValue|SanctionedCost|ProjectName so the sort is stable even when ProjectId is blank. ProjectId is still required for unique identity; identical fingerprints remain ambiguous.",
-        "yMin/yMax are PINNED, not data-derived. Two consequences: (a) month-over-month screenshots stay comparable, (b) it is what makes scale('y', ...) safe to call inside a data transform without creating a dataflow cycle. If you switch the y domain to data-driven, the binning breaks. Do not.",
-        "Within-bin ordering is [SanctionedCost desc, key asc], so the largest project always occupies the column centre and a given project always lands in the same slot."
+        "ProjectId is mandatory for plotted rows. The raw pipeline still sorts on [SanctionYear, ProjectId] before any window ranking so within-bin slots and exposure ranks are bit-identical across refreshes.",
+        "yMin/yMax are PINNED, not data-derived. Two consequences: (a) month-over-month screenshots stay comparable, (b) it is what makes scale('y', ...) safe to call inside a data transform without creating a dataflow cycle.",
+        "Within-bin ordering is [SanctionedCost desc, ProjectId asc]. Stack offsets are then uniformly scaled to fit bandHalf when crowded, so points never clamp onto the identical \u00b1bandHalf x \u2014 relative order stays visible and isCrowded still flags the year."
       ],
       "tuning": {
         "dotBinPx": "Vertical bin height in pixels. Larger bins hold more projects each, so stacks get wider. Now mode-dependent (9 signed / 5 drift) because drift is far more concentrated than deviation - measured, not guessed: at 600x360 a flat 9 left 38 drift projects clamped against the column edge, and 5 cuts that to 5.",
-        "dotSpacingPx": "Horizontal slot pitch. Largest bubbles (size 260 \u2248 9px radius) need ~18 to avoid overlap; 12 is the default compromise \u2014 some GE $1B pairs may still kiss. Raise toward 18 if your mega-project density is high; drop toward 8 only when column width is the binding constraint.",
+        "dotSpacingPx": "Horizontal slot pitch before crowd compression. Default 12. When a bin's stack would exceed bandHalf, all offsets in that bin are scaled by bandHalf/maxAbs so each project keeps a distinct x. isCrowded still marks the year so the '+N compressed' footnote fires.",
         "maturityThreshold": "Cohort median PctComplete below which the year is quarantined as not-yet-comparable. 0.7 is defensible; justify whatever you pick in the report footnote.",
         "printMode": "false = interactive page: full-contrast swarm, hover tooltips and Advanced cross-filter via the voronoi hit layer. true = report page: non-focus dots drop to 20% opacity and become a density wash, so the median line and labelled focus projects carry the message. Tooltips are worthless in a PDF \u2014 print mode exists because of that.",
         "focusCount": "How many projects get direct labels. Ranked by exposure = |MetricValue| \u00d7 SanctionedCost. focusCount is the cap; focusCountEff may be lower on narrow tiles. Labels pack near the focus bubbles' y-range (min gap labelLineHeight), not evenly across the full plot height \u2014 that keeps leader lines short and avoids the long crossing diagonals of full-height distribution.",
@@ -133,6 +132,10 @@
       "update": "clamp(floor((labelGutter - 28) / 5.6), 8, 22)"
     },
     {
+      "name": "labelFontSize",
+      "update": "clamp(round(8.5 + (labelGutter - 72) / 88 * 1.5), 8, 10)"
+    },
+    {
       "name": "plotWidth",
       "update": "width - labelGutter"
     },
@@ -210,7 +213,7 @@
     },
     {
       "name": "hasProjectId",
-      "update": "rowCount == 0 ? true : missingIdCount == 0"
+      "update": "missingIdCount == 0"
     },
     {
       "name": "autoDomain",
@@ -317,7 +320,7 @@
             "source": "view",
             "type": "mouseup",
             "filter": [
-              "!event.item || (event.item.mark.name !== 'hitLayer' && event.item.mark.name !== 'focusLabel' && event.item.mark.name !== 'focusAnchor' && event.item.mark.name !== 'focusLeader')"
+              "!event.item"
             ]
           },
           "update": "pbiCrossFilterClear()"
@@ -345,44 +348,30 @@
         },
         {
           "type": "filter",
-          "expr": "isValid(datum.MetricValue) && isValid(datum.SanctionYear)"
+          "expr": "isValid(datum.MetricValue) && isValid(datum.SanctionYear) && isValid(datum.ProjectId) && isValid(datum.SanctionedCost) && datum.SanctionedCost > 0"
         },
         {
           "type": "formula",
-          "as": "provisionalKey",
-          "expr": "isValid(datum.ProjectId) ? datum.ProjectId : ('\u2205|' + format(datum.SanctionYear, 'd') + '|' + format(datum.MetricValue, '+.10f') + '|' + (isValid(datum.SanctionedCost) ? format(datum.SanctionedCost, '020.2f') : 'NA') + '|' + (isValid(datum.ProjectName) ? datum.ProjectName : ''))"
+          "as": "key",
+          "expr": "datum.ProjectId"
+        },
+        {
+          "type": "formula",
+          "as": "label",
+          "expr": "isValid(datum.ProjectName) ? datum.ProjectName : datum.key"
         },
         {
           "type": "collect",
           "sort": {
             "field": [
               "SanctionYear",
-              "provisionalKey"
+              "key"
             ],
             "order": [
               "ascending",
               "ascending"
             ]
           }
-        },
-        {
-          "type": "window",
-          "ops": [
-            "row_number"
-          ],
-          "as": [
-            "rowNo"
-          ]
-        },
-        {
-          "type": "formula",
-          "as": "key",
-          "expr": "isValid(datum.ProjectId) ? datum.ProjectId : 'row-' + format(datum.rowNo, '05d')"
-        },
-        {
-          "type": "formula",
-          "as": "label",
-          "expr": "isValid(datum.ProjectName) ? datum.ProjectName : datum.key"
         }
       ]
     },
@@ -409,8 +398,17 @@
     },
     {
       "name": "keyAudit",
-      "source": "raw",
+      "source": "dataset",
       "transform": [
+        {
+          "type": "formula",
+          "as": "hasMetric",
+          "expr": "isValid(datum.MetricValue) || isValid(datum.OutcomeDeviation) || isValid(datum.ForecastDrift)"
+        },
+        {
+          "type": "filter",
+          "expr": "datum.hasMetric && isValid(datum.SanctionYear)"
+        },
         {
           "type": "formula",
           "as": "badId",
@@ -442,10 +440,6 @@
       "name": "points",
       "source": "raw",
       "transform": [
-        {
-          "type": "filter",
-          "expr": "isValid(datum.SanctionedCost) && datum.SanctionedCost > 0"
-        },
         {
           "type": "formula",
           "as": "vPlot",
@@ -511,13 +505,34 @@
         },
         {
           "type": "formula",
+          "as": "absOffsetRaw",
+          "expr": "abs(datum.offsetRaw)"
+        },
+        {
+          "type": "joinaggregate",
+          "groupby": [
+            "SanctionYear",
+            "binIdx"
+          ],
+          "ops": [
+            "max"
+          ],
+          "fields": [
+            "absOffsetRaw"
+          ],
+          "as": [
+            "maxAbsOffset"
+          ]
+        },
+        {
+          "type": "formula",
           "as": "isCrowded",
-          "expr": "abs(datum.offsetRaw) > bandHalf"
+          "expr": "datum.absOffsetRaw > bandHalf"
         },
         {
           "type": "formula",
           "as": "offset",
-          "expr": "clamp(datum.offsetRaw, -bandHalf, bandHalf)"
+          "expr": "datum.maxAbsOffset <= bandHalf || datum.maxAbsOffset == 0 ? datum.offsetRaw : datum.offsetRaw * (bandHalf / datum.maxAbsOffset)"
         },
         {
           "type": "formula",
@@ -1367,7 +1382,7 @@
             "signal": "height + 32"
           },
           "text": {
-            "signal": "'+' + datum.nCrowded + ' clamped'"
+            "signal": "'+' + datum.nCrowded + ' compressed'"
           },
           "align": {
             "value": "center"
@@ -1485,7 +1500,7 @@
             "signal": "fontFamily"
           },
           "fontSize": {
-            "value": 9.5
+            "signal": "labelFontSize"
           },
           "fill": {
             "signal": "themeInk"
@@ -1568,7 +1583,7 @@
             "signal": "rowCount > 0 && (missingIdCount > 0 || missingCostCount > 0) ? 1 : 0"
           },
           "text": {
-            "signal": "missingIdCount > 0 ? (missingIdCount + ' row(s) missing ProjectId \u2014 fallback keys are content-stable after sort, but unique identity is not guaranteed. Add ProjectId before using this in a report.' + (missingCostCount > 0 ? ' Also ' + missingCostCount + ' row(s) missing SanctionedCost were excluded from the swarm.' : '')) : (missingCostCount + ' row(s) missing SanctionedCost were excluded from the swarm. Bind SanctionedCost with Don\\'t summarize.')"
+            "signal": "missingIdCount > 0 ? (missingIdCount + ' row(s) missing ProjectId were excluded from the swarm. ProjectId is mandatory.' + (missingCostCount > 0 ? ' Also ' + missingCostCount + ' row(s) missing SanctionedCost were excluded.' : '')) : (missingCostCount + ' row(s) missing SanctionedCost were excluded from the swarm. Bind SanctionedCost with Don\\'t summarize.')"
           }
         }
       }

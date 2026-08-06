@@ -1,0 +1,70 @@
+# Files to push to GitHub: Deneb-CBeeswarm
+
+## Essential (commit these)
+
+1. cohort-predictability-beeswarm.vega.json (69 KB)
+   - The main Vega 5 spec. Paste directly into Power BI Deneb.
+
+2. README.md 
+   - Full documentation: quick start, signals to tune, data requirements, known limits.
+
+3. predictability-sample-data.xlsx (387 KB)
+   - 720 projects, 7,088 snapshots. Four sheets (ReadMe, Projects, Snapshots, CohortCheck).
+   - Load into Power BI for testing before your real data.
+
+4. validate-spec.mjs (3.7 KB)
+   - Headless Node.js validation harness.
+   - Run: npm install vega && node validate-spec.mjs
+
+5. .gitignore
+   - Standard git ignore file (node_modules, OS files, IDE settings, temp data).
+
+6. GITHUB-PUSH.sh
+   - Shell script with exact git commands (for your reference).
+
+## Optional (nice to have)
+
+- preview-outcome-deviation.png
+- preview-forecast-drift.png
+- preview-report-mode.png
+  (Screenshots showing the chart in three modes.)
+
+## Do NOT commit
+
+- td_*.json (test data fixtures)
+- *.pkl (pickled Python objects)
+- validate-spec.mjs (already in repo)
+- Any node_modules/ folder
+
+---
+
+## Directory structure for GitHub
+
+Deneb-CBeeswarm/
+├── README.md
+├── .gitignore
+├── cohort-predictability-beeswarm.vega.json
+├── predictability-sample-data.xlsx
+├── validate-spec.mjs
+├── GITHUB-PUSH.sh
+└── screenshots/
+    ├── preview-outcome-deviation.png
+    ├── preview-forecast-drift.png
+    └── preview-report-mode.png
+
+---
+
+## How to push (tldr)
+
+1. Create a repo on GitHub called "Deneb-CBeeswarm"
+2. Copy the files listed above to a local folder
+3. cd into that folder and run:
+   
+   git init
+   git add .
+   git commit -m "Initial commit: Deneb Vega spec, sample data, documentation"
+   git branch -M main
+   git remote add origin https://github.com/YOUR_USERNAME/Deneb-CBeeswarm.git
+   git push -u origin main
+
+That's it! Your code is now on GitHub.

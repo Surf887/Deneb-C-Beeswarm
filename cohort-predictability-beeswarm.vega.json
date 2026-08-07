@@ -345,7 +345,7 @@
         {
           "type": "formula",
           "as": "lbl",
-          "expr": "execMode ? ['On plan  ≤ +5%','Watch  +5 to +15%','Overrun  > +15%'][datum.i] : ['Under approved','On plan','Watch','Overrun','Severe','Not yet comparable'][datum.i]"
+          "expr": "execMode ? ['On plan  \u2264 +5%','Watch  +5 to +15%','Overrun  > +15%'][datum.i] : ['Under approved','On plan','Watch','Overrun','Severe','Not yet comparable'][datum.i]"
         },
         {
           "type": "formula",
@@ -778,7 +778,7 @@
             "signal": "height - 4"
           },
           "text": {
-            "signal": "'Showing ' + format(datum.n, ',') + ' projects' + (execMode ? '  ·  ' + format(718 - datum.n, ',') + ' not yet comparable, excluded' : '  ·  ' + format(datum.nNC, ',') + ' not yet comparable')"
+            "signal": "'Showing ' + format(datum.n, ',') + ' projects' + (execMode ? '  \u00b7  ' + format(718 - datum.n, ',') + ' not yet comparable, excluded' : '  \u00b7  ' + format(datum.nNC, ',') + ' not yet comparable')"
           },
           "fill": {
             "value": "#5D6A73"
@@ -983,5 +983,59 @@
         }
       }
     }
-  ]
+  ],
+  "description": "Cost predictability beeswarm. Projects are placed on cost growth vs original approved funding (%) with bubble size from approved funding. Toggle Full detail / Executive view and cycle RAG / Colour-safe / Exception palettes. Not-yet-comparable rows (null growth or funding) sit in a left gutter in Full detail and are hidden in Executive view.",
+  "usermeta": {
+    "setup": {
+      "requiredFields": {
+        "PROJECT_NAME": "Text. Tooltip label.",
+        "COST_GROWTH_PCT": "Number in PERCENT POINTS, not a decimal ratio (5 = +5%, -2 = \u22122%). X position and colour band. Null (with or without funding) marks the row Not yet comparable.",
+        "ORIGINAL_APPROVED_FUNDING_USD": "Number, absolute USD. Drives bubble area via a sqrt size scale clamped to [FUND_MIN, FUND_MAX] ($400k\u2013$1.8B). Null marks Not yet comparable."
+      },
+      "optionalBindingNotes": "Bind fields with exact names COST_GROWTH_PCT, ORIGINAL_APPROVED_FUNDING_USD, PROJECT_NAME (Power BI is case-sensitive to the names the spec references). Set numerics to Don't summarize. Deneb data source name must remain 'dataset'.",
+      "modes": {
+        "Full detail (execMode=false)": "Five colour bands plus Not yet comparable. N/C projects render in the left gutter as hollow rings. Legend shows six items. Bubbles at natural size (growFactor 1).",
+        "Executive view (execMode=true)": "Three bands: On plan \u2264+5%, Watch +5\u201315%, Overrun >+15%. N/C rows are filtered out of the swarm. Gutter hidden. Bubbles enlarged (growFactor 1.28). Toggle via the header button (btnHit)."
+      },
+      "bandsFull": {
+        "Under approved": "growth \u2264 \u22122%",
+        "On plan": "\u22122% < growth \u2264 +5%",
+        "Watch": "+5% < growth \u2264 +15%",
+        "Overrun": "+15% < growth \u2264 +30%",
+        "Severe": "growth > +30%",
+        "Not yet comparable": "COST_GROWTH_PCT or ORIGINAL_APPROVED_FUNDING_USD is null"
+      },
+      "bandsExecutive": {
+        "On plan": "growth \u2264 +5%",
+        "Watch": "+5% < growth \u2264 +15%",
+        "Overrun": "growth > +15%"
+      },
+      "palettes": {
+        "RAG": "Green\u2013amber\u2013red (palette index 0). Default.",
+        "Colour-safe": "Blue\u2013amber\u2013rust CVD-safer set (index 1).",
+        "Exception": "Grey\u2013amber\u2013red; de-emphasises benign outcomes (index 2).",
+        "cycle": "Click the palette chip (palHit) to advance (palette + 1) % 3."
+      },
+      "layout": {
+        "xDomain": "Pinned [X_MIN, X_MAX] = [\u221225, +65] percent points. Values are clamped for placement.",
+        "sizeDomain": "Pinned [FUND_MIN, FUND_MAX] = [$400k, $1.8B], sqrt scale \u2192 area 16\u2013240.",
+        "force": "static force simulation (260 iterations): collide on radius, x toward cost-growth position (or gutter centre for N/C), weak y toward plot mid-line. Positions then clipped into the plot rectangle.",
+        "chrome": "Header 30px (title + palette + mode button), plot, axis 32px, wrapping legend, footer 18px. autosize fit/contains padding. Responsive breakpoints: tiny <460, narrow <620, gutter width 40/56 when width <500.",
+        "footer": "Left: project count and N/C count. In Executive view the excluded N/C count uses the expression (718 \u2212 n) \u2014 calibrate that constant to your population or replace with a measure. Right axis caption hides when width < 620."
+      },
+      "denebSettings": {
+        "viewport": "fit autosize; use a fixed tile size for stable export screenshots.",
+        "font": "Segoe UI (hardcoded on marks). Ensure the font is available in the tenant for PDF/PPT export.",
+        "interaction": "Mode and palette are in-visual toggles (Vega signals). Bubble tooltips expose Project, Cost growth, Approved funding, Band. Cross-filtering is not wired in this spec \u2014 enable Deneb selection separately if required."
+      },
+      "sampleDataMapping": {
+        "fromFixtureProjects": {
+          "PROJECT_NAME": "Projects[ProjectName]",
+          "COST_GROWTH_PCT": "Projects[OutcomeDeviationPct] * 100  (arithmetic %, not the log OutcomeDeviation)",
+          "ORIGINAL_APPROVED_FUNDING_USD": "Projects[SanctionedCost]",
+          "notYetComparable": "To exercise the N/C gutter, blank COST_GROWTH_PCT (or funding) for immature rows \u2014 e.g. where PctComplete < 0.7 \u2014 rather than relying on SanctionYear quarantine."
+        }
+      }
+    }
+  }
 }

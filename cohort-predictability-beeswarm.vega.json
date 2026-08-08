@@ -2280,7 +2280,7 @@
         "chromeStack": "Below the plot, relative to height: +22 cohort n, +35 crowding note, +49 basis note, +65 data-quality warning, +86 legend row. Fixed offsets so the layout never jumps when a conditional note appears."
       },
       "simpleMode": {
-        "trigger": "Click the pill at the right of the legend row. Or bind a ViewMode field/measure returning 'Leadership' or 'Detail' - when bound it OVERRIDES the click, so a Power BI bookmark or slicer can drive it and the state then persists and exports.",
+        "trigger": "Click the pill at the right of the legend row. Or bind a ViewMode field/measure returning 'Leadership' or 'Simple' (case-insensitive) \u2014 when bound it OVERRIDES the click, so a Power BI bookmark or slicer can drive it and the state then persists and exports. Any other/blank ViewMode leaves control to the in-visual toggle (simpleLocal).",
         "whyBindRatherThanClick": "An in-visual Vega signal resets whenever Deneb re-renders - a data refresh, a cross-filter from another visual, or navigating away and back. For a leadership report page that is likely to be driven by slicers, bind ViewMode and drive it from a bookmark button instead of relying on the click.",
         "hides": "Quarantine bands and their labels, cohort n counts, the crowding note, the 90-110% band label, the off-scale footnote and the size legend. Focus labels drop from 8 to 4 and non-focus bubbles dim to a density wash.",
         "deliberatelyKeepsVisible": "The funding-basis note and the data-quality warning stay in BOTH modes. They are not detail - they are the caveats that tell a reader whether the numbers can be trusted at all, and leadership is the audience most likely to act on the chart.",
